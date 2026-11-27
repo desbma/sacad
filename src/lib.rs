@@ -41,7 +41,7 @@ async fn search_all_sources(query: &Arc<SearchQuery>, search: &Arc<SearchOptions
     let mut sources_searches = Vec::with_capacity(search.cover_sources.len());
     for source_name in search.cover_sources.iter().copied() {
         let source: Box<dyn Source> = (&source_name).into();
-        let http = match SourceHttpClient::get(source_name, &*source, &cache_dir) {
+        let http = match SourceHttpClient::get(source_name, &cache_dir) {
             Ok(h) => h,
             Err(err) => {
                 log::error!("Failed to initialize HTTP for {source_name}: {err:#}");

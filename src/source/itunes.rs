@@ -167,7 +167,7 @@ mod tests {
     async fn has_exact_result_japanese() {
         let _ = simple_logger::init_with_env();
         let source = Itunes;
-        let http = test_http(&source, SourceName::Itunes);
+        let http = test_http(SourceName::Itunes);
         assert!(
             source
                 .search(Some("Hikaru Utada"), "初恋", &http)

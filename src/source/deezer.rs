@@ -153,7 +153,7 @@ mod tests {
     async fn has_exact_results() {
         let _ = simple_logger::init_with_env();
         let source = Deezer;
-        let http = test_http(&source, SourceName::Deezer);
+        let http = test_http(SourceName::Deezer);
         for (artist, album) in [
             (Some("B.B. King"), "Live \"Now Appearing\" At Ole Miss"),
             (Some("Björk"), "Vespertine"),

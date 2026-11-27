@@ -133,7 +133,7 @@ pub(crate) trait Source: Sync + Send {
         http::USER_AGENT
     }
 
-    /// Get total timeout to use for all requests
+    /// Get total timeout to use for each request
     fn timeout(&self) -> Duration {
         Duration::from_secs(10)
     }
@@ -232,33 +232,11 @@ pub(crate) mod tests {
     }
 
     /// Build an HTTP client with the source settings, sharing the source rate limit and the shared test cache
-    pub(crate) fn test_http<S>(source: &S, source_name: SourceName) -> Arc<SourceHttpClient>
-    where
-        S: Source,
-    {
+    pub(crate) fn test_http(source_name: SourceName) -> Arc<SourceHttpClient> {
         Arc::new(
-            SourceHttpClient::get(source_name, source, TEST_CACHE_DIR.path())
+            SourceHttpClient::get(source_name, TEST_CACHE_DIR.path())
                 .unwrap()
-                .isolated(source)
-                .unwrap(),
-        )
-    }
-
-    /// Build an HTTP client with the source settings, a given rate limit and the shared test cache
-    pub(crate) fn test_http_with_rate_limit<S>(
-        source: &S,
-        source_name: SourceName,
-        rate_limit: &RateLimit,
-    ) -> Arc<SourceHttpClient>
-    where
-        S: Source,
-    {
-        Arc::new(
-            SourceHttpClient::get(source_name, source, TEST_CACHE_DIR.path())
-                .unwrap()
-                .isolated(source)
-                .unwrap()
-                .with_rate_limit(rate_limit)
+                .isolated()
                 .unwrap(),
         )
     }
@@ -267,7 +245,7 @@ pub(crate) mod tests {
     where
         S: Source,
     {
-        let http = test_http(&source, source_name);
+        let http = test_http(source_name);
         assert!(
             !source
                 .search(Some("Michael Jackson"), "Thriller", &http)
@@ -295,7 +273,7 @@ pub(crate) mod tests {
     where
         S: Source,
     {
-        let http = test_http(&source, source_name);
+        let http = test_http(source_name);
         assert!(
             !source
                 .search(None, "Pulp Fiction", &http)
@@ -309,7 +287,7 @@ pub(crate) mod tests {
     where
         S: Source,
     {
-        let http = test_http(&source, source_name);
+        let http = test_http(source_name);
         assert!(
             !source
                 .search(Some("IU"), "꽃갈피", &http)
@@ -323,7 +301,7 @@ pub(crate) mod tests {
     where
         S: Source,
     {
-        let http = test_http(&source, source_name);
+        let http = test_http(source_name);
         assert!(
             source
                 .search(Some("mlkjjkhjklhlkjhlk"), "mlkjjkhjklhlkjhlk", &http)

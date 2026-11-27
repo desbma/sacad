@@ -11,6 +11,7 @@ use std::{
 };
 
 use anyhow::Context as _;
+use backon::Retryable as _;
 use cache::Cache;
 use const_format::formatcp;
 use futures_util::StreamExt as _;
@@ -40,6 +41,8 @@ type ThumbnailCache = Cache<cache::NullCompressor>;
 
 /// Per source HTTP interface
 pub(crate) struct SourceHttpClient {
+    /// Source this client sends requests for
+    source_name: SourceName,
     /// Client
     client: reqwest::Client,
     /// Local source API response cache
@@ -71,6 +74,7 @@ pub(crate) fn status(err: &anyhow::Error) -> Option<StatusCode> {
 impl SourceHttpClient {
     /// Create a new HTTP client with a source's settings, a given rate limit, and given caches
     fn new(
+        source_name: SourceName,
         source: &dyn Source,
         rate_limit: Arc<RateLimitWindow>,
         api_cache: Arc<ApiCache>,
@@ -84,6 +88,7 @@ impl SourceHttpClient {
             .context("Failed to create HTTP client")?;
 
         Ok(Self {
+            source_name,
             client,
             api_cache,
             thumbnail_cache,
@@ -92,12 +97,8 @@ impl SourceHttpClient {
     }
 
     /// Get or create the process-wide HTTP client for `source_name`.
-    /// An existing client is returned without using `source` or `cache_dir`
-    pub(crate) fn get(
-        source_name: SourceName,
-        source: &dyn Source,
-        cache_dir: &Path,
-    ) -> anyhow::Result<Arc<Self>> {
+    /// An existing client is returned without using `cache_dir`
+    pub(crate) fn get(source_name: SourceName, cache_dir: &Path) -> anyhow::Result<Arc<Self>> {
         if let Some(client) = SOURCE_CLIENTS.read().get(&source_name) {
             return Ok(Arc::clone(client));
         }
@@ -107,6 +108,7 @@ impl SourceHttpClient {
             // Another thread added the client after our check with the read lock
             hash_map::Entry::Occupied(entry) => entry.into_mut(),
             hash_map::Entry::Vacant(entry) => {
+                let source: Box<dyn Source> = (&source_name).into();
                 let api_cache = Arc::new(
                     Cache::new(source_name, source::RESPONSE_MAX_AGE, cache_dir)
                         .with_context(|| format!("Failed to initialize {source_name} api cache"))?,
@@ -122,7 +124,8 @@ impl SourceHttpClient {
                     })?,
                 );
                 entry.insert(Arc::new(Self::new(
-                    source,
+                    source_name,
+                    &*source,
                     Arc::new(RateLimitWindow::new(&source.rate_limit())?),
                     api_cache,
                     thumbnail_cache,
@@ -132,24 +135,17 @@ impl SourceHttpClient {
         Ok(Arc::clone(client))
     }
 
-    /// Create a new HTTP client sharing this client's caches and rate limit, with a source's settings
+    /// Create a new HTTP client sharing this client's caches and rate limit
     #[cfg(test)]
-    pub(crate) fn isolated(&self, source: &dyn Source) -> anyhow::Result<Self> {
+    pub(crate) fn isolated(&self) -> anyhow::Result<Self> {
+        let source: Box<dyn Source> = (&self.source_name).into();
         Self::new(
-            source,
+            self.source_name,
+            &*source,
             Arc::clone(&self.rate_limit),
             Arc::clone(&self.api_cache),
             Arc::clone(&self.thumbnail_cache),
         )
-    }
-
-    /// Replace the rate limit with a new one
-    #[cfg(test)]
-    pub(crate) fn with_rate_limit(self, rate_limit: &RateLimit) -> anyhow::Result<Self> {
-        Ok(Self {
-            rate_limit: Arc::new(RateLimitWindow::new(rate_limit)?),
-            ..self
-        })
     }
 
     /// Wait if needed to respect rate limit
@@ -225,31 +221,56 @@ impl SourceHttpClient {
             .await?)
     }
 
-    /// Send a GET request to URL or get it from cache
+    /// Send a GET request to URL with retries, or get it from cache
     async fn get_api(&self, url: Url) -> anyhow::Result<Vec<u8>> {
         log::trace!("GET {url}");
-        let cache_key = url.as_str().to_owned();
+        let cache_key = url.as_str();
         if let Some(cache_hit) = self
             .api_cache
-            .get(&cache_key)
+            .get(cache_key)
             .with_context(|| format!("Cache retrieval failed for key {cache_key:?}"))?
         {
             log::trace!("Cache hit for key {cache_key:?}");
-            Ok(cache_hit)
-        } else {
-            self.wait().await;
-            let response = self
-                .client
-                .get(url)
-                .send()
-                .await
-                .with_context(|| format!("Internal HTTP error for URL {cache_key:?}"))?
-                .error_for_status()
-                .with_context(|| format!("HTTP error for URL {cache_key:?}"))?;
-            let data = response.bytes().await?;
-            self.api_cache.set(&cache_key, &data)?;
-            Ok(data.into())
+            return Ok(cache_hit);
         }
+        let fetch = || async {
+            self.wait().await;
+            self.client
+                .get(url.clone())
+                .send()
+                .await?
+                .error_for_status()?
+                .bytes()
+                .await
+        };
+        // Retry transient failures with exponential backoff
+        let data = fetch
+            .retry(
+                backon::ExponentialBuilder::default()
+                    .with_jitter()
+                    .with_factor(1.5)
+                    .with_min_delay(Duration::from_secs(1))
+                    .with_max_delay(Duration::from_secs(10))
+                    .with_max_times(10),
+            )
+            .adjust(|err, delay| match err.status() {
+                // Skip the backoff after a timeout because the request has already waited
+                _ if err.is_timeout() => delay.map(|_| Duration::ZERO),
+                _ if err.is_connect() => delay,
+                Some(StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS) => delay,
+                Some(_) | None => None,
+            })
+            .notify(|err, dur: Duration| {
+                log::warn!(
+                    "Request to {source_name} failed: {err}; retrying in {ms}ms",
+                    source_name = self.source_name,
+                    ms = dur.as_millis()
+                );
+            })
+            .await
+            .with_context(|| format!("HTTP error for URL {cache_key:?}"))?;
+        self.api_cache.set(cache_key, &data)?;
+        Ok(data.into())
     }
 
     /// Send a GET request to URL or get it from cache, parse response as JSON
@@ -320,32 +341,107 @@ impl RateLimitWindow {
 
 #[cfg(test)]
 mod tests {
-    use std::{io::Read as _, net::TcpListener, thread};
+    use std::{
+        io::{self, BufRead as _, Read as _},
+        iter,
+        net::TcpListener,
+        thread,
+    };
 
     use tokio::time;
 
     use super::*;
     use crate::source::tests::TEST_CACHE_DIR;
 
+    /// Build a Cover Art Archive client with the shared test caches and its own rate limit
+    fn test_http(rate_limit: &RateLimit) -> SourceHttpClient {
+        SourceHttpClient {
+            rate_limit: Arc::new(RateLimitWindow::new(rate_limit).unwrap()),
+            ..SourceHttpClient::get(SourceName::CoverArtArchive, TEST_CACHE_DIR.path())
+                .unwrap()
+                .isolated()
+                .unwrap()
+        }
+    }
+
+    /// Bind a loopback listener and build its request URL
+    fn bind_test_server(path: &str) -> (TcpListener, Url) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = Url::parse(&format!("http://{addr}/{path}")).unwrap();
+        (listener, url)
+    }
+
+    /// Answer successive requests on `listener` with `responses`, from a new thread
+    fn spawn_test_server(listener: TcpListener, responses: Vec<String>) -> thread::JoinHandle<()> {
+        thread::spawn(move || {
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                // Consume the request headers before answering
+                let mut reader = io::BufReader::new(&stream);
+                while reader.skip_until(b'\n').unwrap() > 2 {}
+                stream.write_all(response.as_bytes()).unwrap();
+            }
+        })
+    }
+
+    /// Check `get_json` retries after a backoff when the server first answers with `status`, and caches the response
+    async fn assert_get_json_retries_with_backoff(status: StatusCode) {
+        let _ = simple_logger::init_with_env();
+        let (listener, url) = bind_test_server(status.as_str());
+        let server = spawn_test_server(
+            listener,
+            vec![
+                format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".to_owned(),
+            ],
+        );
+        let http = test_http(&RateLimit::requests_per(1, Duration::ZERO));
+
+        let start = Instant::now();
+        let json: serde_json::Value = http.get_json(url.clone()).await.unwrap();
+        let elapsed = start.elapsed();
+
+        server.join().unwrap();
+        assert_eq!(json, serde_json::json!({}));
+        assert!(elapsed >= Duration::from_secs(1));
+        // The server is gone, so only the cache can answer
+        let cached: serde_json::Value = http.get_json(url).await.unwrap();
+        assert_eq!(cached, json);
+    }
+
+    /// Check `get_json` retries timed out requests without backoff, taking `expected_secs` under `rate_limit`
+    async fn assert_get_json_retries_timeout(rate_limit: &RateLimit, expected_secs: u64) {
+        let _ = simple_logger::init_with_env();
+        // Leave connections queued until the HTTP requests time out
+        let (listener, url) = bind_test_server("timeout");
+        let http = test_http(rate_limit);
+
+        let start = Instant::now();
+        let err = http.get_json::<serde_json::Value>(url).await.unwrap_err();
+        let elapsed = start.elapsed();
+
+        listener.set_nonblocking(true).unwrap();
+        let connection_count = iter::from_fn(|| listener.accept().ok()).count();
+        assert!(err.downcast_ref::<reqwest::Error>().unwrap().is_timeout());
+        assert_eq!(connection_count, 11);
+        assert_eq!(elapsed.as_secs(), expected_secs);
+    }
+
     #[test]
     fn get_shares_client() {
-        let source: Box<dyn Source> = (&SourceName::CoverArtArchive).into();
         let http1 =
-            SourceHttpClient::get(SourceName::CoverArtArchive, &*source, TEST_CACHE_DIR.path())
-                .unwrap();
+            SourceHttpClient::get(SourceName::CoverArtArchive, TEST_CACHE_DIR.path()).unwrap();
         let http2 =
-            SourceHttpClient::get(SourceName::CoverArtArchive, &*source, TEST_CACHE_DIR.path())
-                .unwrap();
+            SourceHttpClient::get(SourceName::CoverArtArchive, TEST_CACHE_DIR.path()).unwrap();
         assert!(Arc::ptr_eq(&http1, &http2));
     }
 
     #[test]
     fn isolated_shares_rate_limit() {
-        let source: Box<dyn Source> = (&SourceName::CoverArtArchive).into();
         let http =
-            SourceHttpClient::get(SourceName::CoverArtArchive, &*source, TEST_CACHE_DIR.path())
-                .unwrap();
-        let isolated = http.isolated(&*source).unwrap();
+            SourceHttpClient::get(SourceName::CoverArtArchive, TEST_CACHE_DIR.path()).unwrap();
+        let isolated = http.isolated().unwrap();
         assert!(Arc::ptr_eq(&http.rate_limit, &isolated.rate_limit));
     }
 
@@ -368,12 +464,7 @@ mod tests {
 
     #[tokio::test]
     async fn download_cover_ignores_rate_limit() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = Url::parse(&format!(
-            "http://{addr}/cover.jpg",
-            addr = listener.local_addr().unwrap()
-        ))
-        .unwrap();
+        let (listener, url) = bind_test_server("cover.jpg");
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0; 1024];
@@ -382,18 +473,50 @@ mod tests {
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 .unwrap();
         });
-        let source: Box<dyn Source> = (&SourceName::CoverArtArchive).into();
-        let http =
-            SourceHttpClient::get(SourceName::CoverArtArchive, &*source, TEST_CACHE_DIR.path())
-                .unwrap()
-                .isolated(&*source)
-                .unwrap()
-                .with_rate_limit(&RateLimit::requests_per(1, Duration::from_hours(1)))
-                .unwrap();
+        let http = test_http(&RateLimit::requests_per(1, Duration::from_hours(1)));
 
         http.download_cover(url, Vec::new()).await.unwrap();
         server.join().unwrap();
 
         assert_eq!(http.rate_limit.wait_for(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn get_json_retries_timeout_without_delay() {
+        assert_get_json_retries_timeout(&RateLimit::requests_per(1, Duration::ZERO), 110).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn get_json_retries_timeout_within_rate_limit() {
+        assert_get_json_retries_timeout(&RateLimit::requests_per(1, Duration::from_secs(20)), 210)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn get_json_does_not_retry_not_found() {
+        let (listener, url) = bind_test_server("404");
+        let server = spawn_test_server(
+            listener,
+            vec![
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    .to_owned(),
+            ],
+        );
+        let http = test_http(&RateLimit::requests_per(1, Duration::ZERO));
+
+        let err = http.get_json::<serde_json::Value>(url).await.unwrap_err();
+        server.join().unwrap();
+
+        assert_eq!(status(&err), Some(StatusCode::NOT_FOUND));
+    }
+
+    #[tokio::test]
+    async fn get_json_retries_unavailable_with_backoff() {
+        assert_get_json_retries_with_backoff(StatusCode::SERVICE_UNAVAILABLE).await;
+    }
+
+    #[tokio::test]
+    async fn get_json_retries_too_many_requests_with_backoff() {
+        assert_get_json_retries_with_backoff(StatusCode::TOO_MANY_REQUESTS).await;
     }
 }
