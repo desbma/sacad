@@ -118,7 +118,7 @@ pub(crate) trait Source: Sync + Send {
         &self,
         artist: Option<&str>,
         album: &str,
-        http: &mut Arc<SourceHttpClient>,
+        http: &Arc<SourceHttpClient>,
     ) -> anyhow::Result<Vec<Cover>>;
 
     /// Get user-agent to use for all requests
@@ -227,12 +227,17 @@ pub(crate) mod tests {
         );
     }
 
-    /// Build an HTTP client with the source settings and the shared test cache
+    /// Build an HTTP client with the source settings, sharing the source rate limit and the shared test cache
     pub(crate) fn test_http<S>(source: &S, source_name: SourceName) -> Arc<SourceHttpClient>
     where
         S: Source,
     {
-        test_http_with_rate_limit(source, source_name, source.rate_limit().as_ref())
+        Arc::new(
+            SourceHttpClient::get(source_name, source, TEST_CACHE_DIR.path())
+                .unwrap()
+                .isolated(source)
+                .unwrap(),
+        )
     }
 
     /// Build an HTTP client with the source settings, a given rate limit and the shared test cache
@@ -245,15 +250,11 @@ pub(crate) mod tests {
         S: Source,
     {
         Arc::new(
-            SourceHttpClient::new(
-                source_name,
-                source.user_agent(),
-                source.timeout(),
-                source.common_headers(),
-                rate_limit,
-                TEST_CACHE_DIR.path(),
-            )
-            .unwrap(),
+            SourceHttpClient::get(source_name, source, TEST_CACHE_DIR.path())
+                .unwrap()
+                .isolated(source)
+                .unwrap()
+                .with_rate_limit(rate_limit),
         )
     }
 
@@ -261,24 +262,24 @@ pub(crate) mod tests {
     where
         S: Source,
     {
-        let mut http = test_http(&source, source_name);
+        let http = test_http(&source, source_name);
         assert!(
             !source
-                .search(Some("Michael Jackson"), "Thriller", &mut http)
+                .search(Some("Michael Jackson"), "Thriller", &http)
                 .await
                 .unwrap()
                 .is_empty(),
         );
         assert!(
             !source
-                .search(Some("Björk"), "Vespertine", &mut http)
+                .search(Some("Björk"), "Vespertine", &http)
                 .await
                 .unwrap()
                 .is_empty(),
         );
         assert!(
             !source
-                .search(Some("AC/DC"), "Back in Black", &mut http)
+                .search(Some("AC/DC"), "Back in Black", &http)
                 .await
                 .unwrap()
                 .is_empty(),
@@ -289,10 +290,10 @@ pub(crate) mod tests {
     where
         S: Source,
     {
-        let mut http = test_http(&source, source_name);
+        let http = test_http(&source, source_name);
         assert!(
             !source
-                .search(None, "Pulp Fiction", &mut http)
+                .search(None, "Pulp Fiction", &http)
                 .await
                 .unwrap()
                 .is_empty(),
@@ -303,10 +304,10 @@ pub(crate) mod tests {
     where
         S: Source,
     {
-        let mut http = test_http(&source, source_name);
+        let http = test_http(&source, source_name);
         assert!(
             !source
-                .search(Some("IU"), "꽃갈피", &mut http)
+                .search(Some("IU"), "꽃갈피", &http)
                 .await
                 .unwrap()
                 .is_empty(),
@@ -317,10 +318,10 @@ pub(crate) mod tests {
     where
         S: Source,
     {
-        let mut http = test_http(&source, source_name);
+        let http = test_http(&source, source_name);
         assert!(
             source
-                .search(Some("mlkjjkhjklhlkjhlk"), "mlkjjkhjklhlkjhlk", &mut http)
+                .search(Some("mlkjjkhjklhlkjhlk"), "mlkjjkhjklhlkjhlk", &http)
                 .await
                 .unwrap()
                 .is_empty(),

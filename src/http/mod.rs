@@ -15,12 +15,12 @@ use cache::Cache;
 use const_format::formatcp;
 use futures_util::StreamExt as _;
 use parking_lot::{Mutex, RwLock};
-use reqwest::{IntoUrl, StatusCode, Url, header::HeaderMap};
+use reqwest::{IntoUrl, StatusCode, Url};
 
 use crate::{
     cl::SourceName,
     cover,
-    source::{self, RateLimit},
+    source::{self, RateLimit, Source},
 };
 
 mod cache;
@@ -46,13 +46,12 @@ pub(crate) struct SourceHttpClient {
     /// Local thumbnail cache
     thumbnail_cache: Arc<ThumbnailCache>,
     /// Rate limit state
-    rate_limit: RateLimitState,
+    rate_limit: Arc<RateLimitState>,
 }
 
-/// Per source http caches
-/// This is needed because we can have at most one per process
-#[expect(clippy::type_complexity)]
-static SOURCE_CACHES: LazyLock<RwLock<HashMap<SourceName, (Arc<ApiCache>, Arc<ThumbnailCache>)>>> =
+/// Per source HTTP clients shared across searches
+/// This is needed because we can have at most one cache of each kind per source per process
+static SOURCE_CLIENTS: LazyLock<RwLock<HashMap<SourceName, Arc<SourceHttpClient>>>> =
     LazyLock::new(RwLock::default);
 
 /// Compute the default cache directory from XDG base directories
@@ -69,74 +68,87 @@ pub(crate) fn status(err: &anyhow::Error) -> Option<StatusCode> {
 }
 
 impl SourceHttpClient {
-    /// Create a new HTTP client with caches stored in a given base directory
-    pub(crate) fn new(
-        source_name: SourceName,
-        ua: &str,
-        timeout: Duration,
-        headers: HeaderMap,
-        rate_limit: Option<&RateLimit>,
-        cache_dir: &Path,
+    /// Create a new HTTP client with a source's settings, a given rate limit, and given caches
+    fn new(
+        source: &dyn Source,
+        rate_limit: Arc<RateLimitState>,
+        api_cache: Arc<ApiCache>,
+        thumbnail_cache: Arc<ThumbnailCache>,
     ) -> anyhow::Result<Self> {
         let client = reqwest::Client::builder()
-            .user_agent(ua)
-            .timeout(timeout)
-            .default_headers(headers)
+            .user_agent(source.user_agent())
+            .timeout(source.timeout())
+            .default_headers(source.common_headers())
             .build()
             .context("Failed to create HTTP client")?;
-
-        let (api_cache, thumbnail_cache) = if let Some(caches) =
-            SOURCE_CACHES.read().get(&source_name).cloned()
-        {
-            caches
-        } else {
-            match SOURCE_CACHES.write().entry(source_name) {
-                hash_map::Entry::Occupied(entry) => {
-                    // Another thread added the cache after our check with the read lock
-                    let (api_cache, thumbnail_cache) = entry.get();
-                    (Arc::clone(api_cache), Arc::clone(thumbnail_cache))
-                }
-                hash_map::Entry::Vacant(entry) => {
-                    let api_cache = Arc::new(
-                        Cache::new(source_name, source::RESPONSE_MAX_AGE, cache_dir).with_context(
-                            || format!("Failed to initialize {source_name} api cache"),
-                        )?,
-                    );
-                    let thumbnail_cache = Arc::new(
-                        ThumbnailCache::new(
-                            format!("{source_name}_thumbs"),
-                            cover::THUMBNAIL_MAX_AGE,
-                            cache_dir,
-                        )
-                        .with_context(|| {
-                            format!("Failed to initialize {source_name} thumbnail cache")
-                        })?,
-                    );
-                    entry.insert((Arc::clone(&api_cache), Arc::clone(&thumbnail_cache)));
-                    (api_cache, thumbnail_cache)
-                }
-            }
-        };
-
-        let rate_limit_state = match rate_limit {
-            Some(RateLimit { time, max_count }) => {
-                RateLimitState::Window(Mutex::new(RateLimitWindow {
-                    start: Instant::now(),
-                    length: *time,
-                    count: 0,
-                    #[expect(clippy::unwrap_used)]
-                    limit: NonZeroUsize::new(*max_count).unwrap(),
-                }))
-            }
-            None => RateLimitState::None,
-        };
 
         Ok(Self {
             client,
             api_cache,
             thumbnail_cache,
-            rate_limit: rate_limit_state,
+            rate_limit,
         })
+    }
+
+    /// Get or create the process-wide HTTP client for `source_name`.
+    /// An existing client is returned without using `source` or `cache_dir`
+    pub(crate) fn get(
+        source_name: SourceName,
+        source: &dyn Source,
+        cache_dir: &Path,
+    ) -> anyhow::Result<Arc<Self>> {
+        if let Some(client) = SOURCE_CLIENTS.read().get(&source_name) {
+            return Ok(Arc::clone(client));
+        }
+
+        let mut clients = SOURCE_CLIENTS.write();
+        let client = match clients.entry(source_name) {
+            // Another thread added the client after our check with the read lock
+            hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            hash_map::Entry::Vacant(entry) => {
+                let api_cache = Arc::new(
+                    Cache::new(source_name, source::RESPONSE_MAX_AGE, cache_dir)
+                        .with_context(|| format!("Failed to initialize {source_name} api cache"))?,
+                );
+                let thumbnail_cache = Arc::new(
+                    ThumbnailCache::new(
+                        format!("{source_name}_thumbs"),
+                        cover::THUMBNAIL_MAX_AGE,
+                        cache_dir,
+                    )
+                    .with_context(|| {
+                        format!("Failed to initialize {source_name} thumbnail cache")
+                    })?,
+                );
+                entry.insert(Arc::new(Self::new(
+                    source,
+                    Arc::new(RateLimitState::new(source.rate_limit().as_ref())),
+                    api_cache,
+                    thumbnail_cache,
+                )?))
+            }
+        };
+        Ok(Arc::clone(client))
+    }
+
+    /// Create a new HTTP client sharing this client's caches and rate limit, with a source's settings
+    #[cfg(test)]
+    pub(crate) fn isolated(&self, source: &dyn Source) -> anyhow::Result<Self> {
+        Self::new(
+            source,
+            Arc::clone(&self.rate_limit),
+            Arc::clone(&self.api_cache),
+            Arc::clone(&self.thumbnail_cache),
+        )
+    }
+
+    /// Replace the rate limit with a new one
+    #[cfg(test)]
+    pub(crate) fn with_rate_limit(self, rate_limit: Option<&RateLimit>) -> Self {
+        Self {
+            rate_limit: Arc::new(RateLimitState::new(rate_limit)),
+            ..self
+        }
     }
 
     /// Wait if needed to respect rate limit
@@ -285,6 +297,22 @@ struct RateLimitWindow {
 }
 
 impl RateLimitState {
+    /// Create a new rate limit state, enforcing a given rate limit if any
+    fn new(rate_limit: Option<&RateLimit>) -> Self {
+        match rate_limit {
+            Some(RateLimit { time, max_count }) => {
+                RateLimitState::Window(Mutex::new(RateLimitWindow {
+                    start: Instant::now(),
+                    length: *time,
+                    count: 0,
+                    #[expect(clippy::unwrap_used)]
+                    limit: NonZeroUsize::new(*max_count).unwrap(),
+                }))
+            }
+            None => RateLimitState::None,
+        }
+    }
+
     /// Update rate limit state, and return None if request can be sent, or duration to wait
     /// If a duration is returned, this must be called again before sending any request
     fn wait_for(&self) -> Option<Duration> {
@@ -307,5 +335,33 @@ impl RateLimitState {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::tests::TEST_CACHE_DIR;
+
+    #[test]
+    fn get_shares_client() {
+        let source: Box<dyn Source> = (&SourceName::CoverArtArchive).into();
+        let http1 =
+            SourceHttpClient::get(SourceName::CoverArtArchive, &*source, TEST_CACHE_DIR.path())
+                .unwrap();
+        let http2 =
+            SourceHttpClient::get(SourceName::CoverArtArchive, &*source, TEST_CACHE_DIR.path())
+                .unwrap();
+        assert!(Arc::ptr_eq(&http1, &http2));
+    }
+
+    #[test]
+    fn isolated_shares_rate_limit() {
+        let source: Box<dyn Source> = (&SourceName::CoverArtArchive).into();
+        let http =
+            SourceHttpClient::get(SourceName::CoverArtArchive, &*source, TEST_CACHE_DIR.path())
+                .unwrap();
+        let isolated = http.isolated(&*source).unwrap();
+        assert!(Arc::ptr_eq(&http.rate_limit, &isolated.rate_limit));
     }
 }

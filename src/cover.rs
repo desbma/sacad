@@ -432,26 +432,22 @@ pub(crate) fn compare(a: &Cover, b: &Cover, mode: &CompareMode) -> cmp::Ordering
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source::tests::TEST_CACHE_DIR;
+    use crate::source::{Source, tests::TEST_CACHE_DIR};
 
     fn make_cover(size_px: (u32, u32), format: Format) -> Cover {
+        let source: Box<dyn Source> = (&SourceName::Deezer).into();
         Cover {
             url: reqwest::Url::parse("https://example.com/cover.jpg").unwrap(),
             thumbnail_url: reqwest::Url::parse("https://example.com/thumb.jpg").unwrap(),
             size_px: Metadata::known(size_px),
             format: Metadata::known(format),
             source_name: SourceName::Deezer,
-            source_http: Arc::new(
-                http::SourceHttpClient::new(
-                    SourceName::Deezer,
-                    http::USER_AGENT,
-                    Duration::from_secs(10),
-                    reqwest::header::HeaderMap::new(),
-                    None,
-                    TEST_CACHE_DIR.path(),
-                )
-                .unwrap(),
-            ),
+            source_http: http::SourceHttpClient::get(
+                SourceName::Deezer,
+                &*source,
+                TEST_CACHE_DIR.path(),
+            )
+            .unwrap(),
             relevance: Relevance::best(),
             rank: 1,
         }

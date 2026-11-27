@@ -56,7 +56,7 @@ impl Source for Deezer {
         &self,
         artist: Option<&str>,
         album: &str,
-        http: &mut Arc<SourceHttpClient>,
+        http: &Arc<SourceHttpClient>,
     ) -> anyhow::Result<Vec<Cover>> {
         let nartist = artist.map(normalize);
         let nalbum = normalize(album);
@@ -148,7 +148,7 @@ mod tests {
     async fn has_exact_results() {
         let _ = simple_logger::init_with_env();
         let source = Deezer;
-        let mut http = test_http(&source, SourceName::Deezer);
+        let http = test_http(&source, SourceName::Deezer);
         for (artist, album) in [
             (Some("B.B. King"), "Live \"Now Appearing\" At Ole Miss"),
             (Some("Björk"), "Vespertine"),
@@ -157,7 +157,7 @@ mod tests {
         ] {
             assert!(
                 source
-                    .search(artist, album, &mut http)
+                    .search(artist, album, &http)
                     .await
                     .unwrap()
                     .iter()

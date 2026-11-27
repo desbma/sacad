@@ -106,7 +106,7 @@ impl Source for CoverArtArchive {
         &self,
         artist: Option<&str>,
         album: &str,
-        http: &mut Arc<SourceHttpClient>,
+        http: &Arc<SourceHttpClient>,
     ) -> anyhow::Result<Vec<Cover>> {
         let nartist = artist.map(normalize);
         let nalbum = normalize(album);
@@ -143,7 +143,7 @@ impl CoverArtArchive {
         &self,
         artist: Option<&str>,
         album: &str,
-        http: &mut Arc<SourceHttpClient>,
+        http: &Arc<SourceHttpClient>,
     ) -> anyhow::Result<Vec<MusicBrainzRelease>> {
         // https://musicbrainz.org/doc/MusicBrainz_API/Search#Release
         let album_phrase = query_phrase(album);
@@ -173,7 +173,7 @@ impl CoverArtArchive {
         mbid: &str,
         rank: usize,
         is_fuzzy: bool,
-        http: &mut Arc<SourceHttpClient>,
+        http: &Arc<SourceHttpClient>,
     ) -> anyhow::Result<Vec<Cover>> {
         #[expect(clippy::unwrap_used)]
         let caa_url = Url::parse(&format!("https://coverartarchive.org/release/{mbid}")).unwrap();
@@ -239,7 +239,7 @@ impl CoverArtArchive {
     }
 
     /// Fetch JSON from URL, with retries
-    async fn get_json<R>(&self, http: &mut Arc<SourceHttpClient>, url: Url) -> anyhow::Result<R>
+    async fn get_json<R>(&self, http: &Arc<SourceHttpClient>, url: Url) -> anyhow::Result<R>
     where
         R: serde::de::DeserializeOwned + Send,
     {
@@ -318,12 +318,12 @@ mod tests {
     async fn releases_quoted_album() {
         let _ = simple_logger::init_with_env();
         let source = CoverArtArchive;
-        let mut http = test_http(&source, SourceName::CoverArtArchive);
+        let http = test_http(&source, SourceName::CoverArtArchive);
         let releases = source
             .musicbrainz_releases(
                 Some("Buddy Holly & The Crickets"),
                 "The \"Chirping\" Crickets",
-                &mut http,
+                &http,
             )
             .await
             .unwrap();
@@ -350,9 +350,9 @@ mod tests {
     async fn release_covers_not_found() {
         let _ = simple_logger::init_with_env();
         let source = CoverArtArchive;
-        let mut http = test_http(&source, SourceName::CoverArtArchive);
+        let http = test_http(&source, SourceName::CoverArtArchive);
         let covers = source
-            .release_covers("00000000-0000-0000-0000-000000000000", 0, false, &mut http)
+            .release_covers("00000000-0000-0000-0000-000000000000", 0, false, &http)
             .await
             .unwrap();
         assert!(covers.is_empty());
@@ -369,11 +369,11 @@ mod tests {
         ))
         .unwrap();
         let source = CoverArtArchive;
-        let mut http = test_http_with_rate_limit(&source, SourceName::CoverArtArchive, None);
+        let http = test_http_with_rate_limit(&source, SourceName::CoverArtArchive, None);
 
         let start = time::Instant::now();
         let err = source
-            .get_json::<serde_json::Value>(&mut http, url)
+            .get_json::<serde_json::Value>(&http, url)
             .await
             .unwrap_err();
         let elapsed = start.elapsed();
@@ -410,10 +410,10 @@ mod tests {
             }
         });
         let source = CoverArtArchive;
-        let mut http = test_http_with_rate_limit(&source, SourceName::CoverArtArchive, None);
+        let http = test_http_with_rate_limit(&source, SourceName::CoverArtArchive, None);
 
         let start = time::Instant::now();
-        let json: serde_json::Value = source.get_json(&mut http, url).await.unwrap();
+        let json: serde_json::Value = source.get_json(&http, url).await.unwrap();
         let elapsed = start.elapsed();
 
         server.join().unwrap();

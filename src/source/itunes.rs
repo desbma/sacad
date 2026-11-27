@@ -43,7 +43,7 @@ impl Source for Itunes {
         &self,
         artist: Option<&str>,
         album: &str,
-        http: &mut Arc<SourceHttpClient>,
+        http: &Arc<SourceHttpClient>,
     ) -> anyhow::Result<Vec<Cover>> {
         let nartist = artist.map(normalize);
         let nalbum = normalize(album);
@@ -162,10 +162,10 @@ mod tests {
     async fn has_exact_result_japanese() {
         let _ = simple_logger::init_with_env();
         let source = Itunes;
-        let mut http = test_http(&source, SourceName::Itunes);
+        let http = test_http(&source, SourceName::Itunes);
         assert!(
             source
-                .search(Some("Hikaru Utada"), "初恋", &mut http)
+                .search(Some("Hikaru Utada"), "初恋", &http)
                 .await
                 .unwrap()
                 .iter()

@@ -70,7 +70,7 @@ impl Source for LastFm {
         &self,
         artist: Option<&str>,
         album: &str,
-        http: &mut Arc<SourceHttpClient>,
+        http: &Arc<SourceHttpClient>,
     ) -> anyhow::Result<Vec<Cover>> {
         let url_params = [
             ("method", "album.getinfo"),

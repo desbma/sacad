@@ -80,7 +80,7 @@ impl Source for Discogs {
         &self,
         artist: Option<&str>,
         album: &str,
-        http: &mut Arc<SourceHttpClient>,
+        http: &Arc<SourceHttpClient>,
     ) -> anyhow::Result<Vec<Cover>> {
         // Note: source has pagination but getting the first 50 results is more than enough
         let mut url_params = Vec::new();

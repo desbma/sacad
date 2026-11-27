@@ -41,15 +41,8 @@ async fn search_all_sources(query: &Arc<SearchQuery>, search: &Arc<SearchOptions
     let mut sources_searches = Vec::with_capacity(search.cover_sources.len());
     for source_name in search.cover_sources.iter().copied() {
         let source: Box<dyn Source> = (&source_name).into();
-        let mut http = match SourceHttpClient::new(
-            source_name,
-            source.user_agent(),
-            source.timeout(),
-            source.common_headers(),
-            source.rate_limit().as_ref(),
-            &cache_dir,
-        ) {
-            Ok(h) => Arc::new(h),
+        let http = match SourceHttpClient::get(source_name, &*source, &cache_dir) {
+            Ok(h) => h,
             Err(err) => {
                 log::error!("Failed to initialize HTTP for {source_name}: {err:#}");
                 continue;
@@ -58,7 +51,7 @@ async fn search_all_sources(query: &Arc<SearchQuery>, search: &Arc<SearchOptions
         let query = Arc::clone(query);
         let source_task = tokio::spawn(async move {
             let results = source
-                .search(query.artist.as_deref(), &query.album, &mut http)
+                .search(query.artist.as_deref(), &query.album, &http)
                 .await
                 .map_err(|err| SourceError {
                     err,
