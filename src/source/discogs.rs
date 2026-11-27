@@ -2,7 +2,7 @@
 
 // See https://www.discogs.com/developers
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::Context as _;
 use const_format::formatcp;
@@ -15,7 +15,7 @@ use crate::{
     cl::SourceName,
     cover::{Cover, Format, Metadata},
     http::SourceHttpClient,
-    source::{self, Source},
+    source::{self, RateLimit, Source},
 };
 
 /// Discogs cover source
@@ -145,6 +145,11 @@ impl Source for Discogs {
         ]
         .into_iter()
         .collect()
+    }
+
+    fn rate_limit(&self) -> RateLimit {
+        // https://www.discogs.com/developers
+        RateLimit::requests_per(60, Duration::from_secs(60))
     }
 }
 

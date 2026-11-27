@@ -1,13 +1,13 @@
 //! Common HTTP code
 
 use std::{
-    collections::{HashMap, hash_map},
+    collections::{HashMap, VecDeque, hash_map},
     fmt,
     io::Write,
     num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use anyhow::Context as _;
@@ -16,6 +16,7 @@ use const_format::formatcp;
 use futures_util::StreamExt as _;
 use parking_lot::{Mutex, RwLock};
 use reqwest::{IntoUrl, StatusCode, Url};
+use tokio::time::Instant;
 
 use crate::{
     cl::SourceName,
@@ -46,7 +47,7 @@ pub(crate) struct SourceHttpClient {
     /// Local thumbnail cache
     thumbnail_cache: Arc<ThumbnailCache>,
     /// Rate limit state
-    rate_limit: Arc<RateLimitState>,
+    rate_limit: Arc<RateLimitWindow>,
 }
 
 /// Per source HTTP clients shared across searches
@@ -71,7 +72,7 @@ impl SourceHttpClient {
     /// Create a new HTTP client with a source's settings, a given rate limit, and given caches
     fn new(
         source: &dyn Source,
-        rate_limit: Arc<RateLimitState>,
+        rate_limit: Arc<RateLimitWindow>,
         api_cache: Arc<ApiCache>,
         thumbnail_cache: Arc<ThumbnailCache>,
     ) -> anyhow::Result<Self> {
@@ -122,7 +123,7 @@ impl SourceHttpClient {
                 );
                 entry.insert(Arc::new(Self::new(
                     source,
-                    Arc::new(RateLimitState::new(source.rate_limit().as_ref())),
+                    Arc::new(RateLimitWindow::new(&source.rate_limit())?),
                     api_cache,
                     thumbnail_cache,
                 )?))
@@ -144,11 +145,11 @@ impl SourceHttpClient {
 
     /// Replace the rate limit with a new one
     #[cfg(test)]
-    pub(crate) fn with_rate_limit(self, rate_limit: Option<&RateLimit>) -> Self {
-        Self {
-            rate_limit: Arc::new(RateLimitState::new(rate_limit)),
+    pub(crate) fn with_rate_limit(self, rate_limit: &RateLimit) -> anyhow::Result<Self> {
+        Ok(Self {
+            rate_limit: Arc::new(RateLimitWindow::new(rate_limit)?),
             ..self
-        }
+        })
     }
 
     /// Wait if needed to respect rate limit
@@ -177,13 +178,12 @@ impl SourceHttpClient {
     }
 
     /// Download a cover, avoiding cache
+    /// Note: not subject to rate limit because it is used for static resources
     pub(crate) async fn download_cover<U, W>(&self, url: U, mut writer: W) -> anyhow::Result<()>
     where
         U: IntoUrl,
         W: Write,
     {
-        self.wait().await;
-
         log::debug!("Downloading {}...", url.as_str());
         let response = self
             .client
@@ -276,70 +276,54 @@ impl SourceHttpClient {
     }
 }
 
-/// Current state of http rate limit for a source
-enum RateLimitState {
-    /// No limit to enforce
-    None,
-    /// Current time window state and limits
-    Window(Mutex<RateLimitWindow>),
-}
-
 /// Current rate limit state
 struct RateLimitWindow {
-    /// Start of the time window
-    start: Instant,
-    /// Duration of each time window
+    /// Send times of the last requests, at most `limit`
+    sent: Mutex<VecDeque<Instant>>,
+    /// Duration of any window in which `limit` applies
     length: Duration,
-    /// Current count of requests made in the time window
-    count: usize,
-    /// Maximum request count to make in each time window
+    /// Maximum request count in any window of duration `length`
     limit: NonZeroUsize,
 }
 
-impl RateLimitState {
-    /// Create a new rate limit state, enforcing a given rate limit if any
-    fn new(rate_limit: Option<&RateLimit>) -> Self {
-        match rate_limit {
-            Some(RateLimit { time, max_count }) => {
-                RateLimitState::Window(Mutex::new(RateLimitWindow {
-                    start: Instant::now(),
-                    length: *time,
-                    count: 0,
-                    #[expect(clippy::unwrap_used)]
-                    limit: NonZeroUsize::new(*max_count).unwrap(),
-                }))
-            }
-            None => RateLimitState::None,
-        }
+impl RateLimitWindow {
+    /// Create a new rate limit state, enforcing a given rate limit
+    fn new(rate_limit: &RateLimit) -> anyhow::Result<Self> {
+        Ok(Self {
+            sent: Mutex::new(VecDeque::with_capacity(rate_limit.max_count)),
+            length: rate_limit.time,
+            limit: NonZeroUsize::new(rate_limit.max_count)
+                .context("Rate limit must allow at least one request")?,
+        })
     }
 
     /// Update rate limit state, and return None if request can be sent, or duration to wait
     /// If a duration is returned, this must be called again before sending any request
     fn wait_for(&self) -> Option<Duration> {
-        match self {
-            RateLimitState::None => None,
-            RateLimitState::Window(state) => {
-                let mut window_state = state.lock();
-                let now = Instant::now();
-                if now.saturating_duration_since(window_state.start) > window_state.length {
-                    // Reset
-                    window_state.start = now;
-                    window_state.count = 1;
-                    None
-                } else if window_state.count < window_state.limit.get() {
-                    window_state.count += 1;
-                    None
-                } else {
-                    let time_to_wait = window_state.start + window_state.length - now;
-                    Some(time_to_wait)
-                }
+        let mut sent = self.sent.lock();
+        let now = Instant::now();
+        if sent.len() == self.limit.get()
+            && let Some(&oldest) = sent.front()
+        {
+            let time_to_wait = self
+                .length
+                .saturating_sub(now.saturating_duration_since(oldest));
+            if !time_to_wait.is_zero() {
+                return Some(time_to_wait);
             }
+            sent.pop_front();
         }
+        sent.push_back(now);
+        None
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{io::Read as _, net::TcpListener, thread};
+
+    use tokio::time;
+
     use super::*;
     use crate::source::tests::TEST_CACHE_DIR;
 
@@ -363,5 +347,53 @@ mod tests {
                 .unwrap();
         let isolated = http.isolated(&*source).unwrap();
         assert!(Arc::ptr_eq(&http.rate_limit, &isolated.rate_limit));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rate_limit_sliding_window() {
+        let state =
+            RateLimitWindow::new(&RateLimit::requests_per(2, Duration::from_secs(10))).unwrap();
+        assert_eq!(state.wait_for(), None);
+        time::advance(Duration::from_secs(9)).await;
+        assert_eq!(state.wait_for(), None);
+        time::advance(Duration::from_secs(2)).await;
+        assert_eq!(state.wait_for(), None);
+        time::advance(Duration::from_secs(1)).await;
+        assert_eq!(state.wait_for(), Some(Duration::from_secs(7)));
+        assert_eq!(state.wait_for(), Some(Duration::from_secs(7)));
+        time::advance(Duration::from_secs(7)).await;
+        assert_eq!(state.wait_for(), None);
+        assert_eq!(state.wait_for(), Some(Duration::from_secs(2)));
+    }
+
+    #[tokio::test]
+    async fn download_cover_ignores_rate_limit() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!(
+            "http://{addr}/cover.jpg",
+            addr = listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+        });
+        let source: Box<dyn Source> = (&SourceName::CoverArtArchive).into();
+        let http =
+            SourceHttpClient::get(SourceName::CoverArtArchive, &*source, TEST_CACHE_DIR.path())
+                .unwrap()
+                .isolated(&*source)
+                .unwrap()
+                .with_rate_limit(&RateLimit::requests_per(1, Duration::from_hours(1)))
+                .unwrap();
+
+        http.download_cover(url, Vec::new()).await.unwrap();
+        server.join().unwrap();
+
+        assert_eq!(http.rate_limit.wait_for(), None);
     }
 }

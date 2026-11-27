@@ -1,6 +1,6 @@
 //! Deezer cover source
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::Context as _;
 use reqwest::Url;
@@ -9,7 +9,7 @@ use crate::{
     cl::SourceName,
     cover::{Cover, Format, Metadata},
     http::SourceHttpClient,
-    source::{self, Source, normalize},
+    source::{self, RateLimit, Source, normalize},
 };
 
 /// Deezer cover source
@@ -112,6 +112,11 @@ impl Source for Deezer {
         }
 
         Ok(results)
+    }
+
+    fn rate_limit(&self) -> RateLimit {
+        // Old API docs, quoted at https://community.home-assistant.io/t/request-for-deezer-streaming-services/58684
+        RateLimit::requests_per(50, Duration::from_secs(5))
     }
 }
 

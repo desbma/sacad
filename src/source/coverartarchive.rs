@@ -128,12 +128,9 @@ impl Source for CoverArtArchive {
         Ok(results)
     }
 
-    fn rate_limit(&self) -> Option<RateLimit> {
+    fn rate_limit(&self) -> RateLimit {
         // https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting
-        Some(RateLimit {
-            time: Duration::from_secs(1),
-            max_count: 1,
-        })
+        RateLimit::requests_per(1, Duration::from_secs(1))
     }
 }
 
@@ -369,7 +366,8 @@ mod tests {
         ))
         .unwrap();
         let source = CoverArtArchive;
-        let http = test_http_with_rate_limit(&source, SourceName::CoverArtArchive, None);
+        let http =
+            test_http_with_rate_limit(&source, SourceName::CoverArtArchive, &source.rate_limit());
 
         let start = time::Instant::now();
         let err = source
@@ -410,7 +408,8 @@ mod tests {
             }
         });
         let source = CoverArtArchive;
-        let http = test_http_with_rate_limit(&source, SourceName::CoverArtArchive, None);
+        let http =
+            test_http_with_rate_limit(&source, SourceName::CoverArtArchive, &source.rate_limit());
 
         let start = time::Instant::now();
         let json: serde_json::Value = source.get_json(&http, url).await.unwrap();

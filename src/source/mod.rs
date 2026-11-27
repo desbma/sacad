@@ -106,8 +106,15 @@ pub(crate) struct SourceError {
 pub(crate) struct RateLimit {
     /// Duration on which to apply the limit
     pub time: Duration,
-    /// Maximum count of request during the time window
+    /// Maximum number of requests in any window of duration `time`
     pub max_count: usize,
+}
+
+impl RateLimit {
+    /// Create a rate limit allowing `max_count` requests in any window of duration `time`
+    pub(crate) const fn requests_per(max_count: usize, time: Duration) -> Self {
+        Self { time, max_count }
+    }
 }
 
 /// Cover source
@@ -137,11 +144,8 @@ pub(crate) trait Source: Sync + Send {
     }
 
     /// Get HTTP rate limiting strategy
-    fn rate_limit(&self) -> Option<RateLimit> {
-        Some(RateLimit {
-            time: Duration::from_millis(500),
-            max_count: 5,
-        })
+    fn rate_limit(&self) -> RateLimit {
+        RateLimit::requests_per(5, Duration::from_millis(500))
     }
 }
 
@@ -244,7 +248,7 @@ pub(crate) mod tests {
     pub(crate) fn test_http_with_rate_limit<S>(
         source: &S,
         source_name: SourceName,
-        rate_limit: Option<&RateLimit>,
+        rate_limit: &RateLimit,
     ) -> Arc<SourceHttpClient>
     where
         S: Source,
@@ -254,7 +258,8 @@ pub(crate) mod tests {
                 .unwrap()
                 .isolated(source)
                 .unwrap()
-                .with_rate_limit(rate_limit),
+                .with_rate_limit(rate_limit)
+                .unwrap(),
         )
     }
 

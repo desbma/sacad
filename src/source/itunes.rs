@@ -1,6 +1,6 @@
 //! Itunes cover source
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::Context as _;
 use futures::future;
@@ -11,7 +11,7 @@ use crate::{
     cl::SourceName,
     cover::{self, Cover},
     http::SourceHttpClient,
-    source::{self, Source, normalize},
+    source::{self, RateLimit, Source, normalize},
 };
 
 /// Itunes cover source
@@ -134,6 +134,11 @@ impl Source for Itunes {
             }
         }
         Ok(results)
+    }
+
+    fn rate_limit(&self) -> RateLimit {
+        // Apple documents an approximate Search API limit: https://performance-partners.apple.com/search-api
+        RateLimit::requests_per(20, Duration::from_secs(60))
     }
 }
 
