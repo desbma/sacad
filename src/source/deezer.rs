@@ -3,14 +3,13 @@
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use itertools::Itertools as _;
 use reqwest::Url;
 
 use crate::{
     cl::SourceName,
     cover::{Cover, Format, Metadata},
     http::SourceHttpClient,
-    source::{self, Source, normalize, query_phrase},
+    source::{self, Source, normalize},
 };
 
 /// Deezer cover source
@@ -18,25 +17,18 @@ pub(crate) struct Deezer;
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct Response {
-    data: Vec<ResponseTrack>,
-}
-
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-struct ResponseTrack {
-    artist: ResponseArtist,
-    album: ResponseAlbum,
+    data: Vec<ResponseAlbum>,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct ResponseArtist {
-    id: u64,
     name: String,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct ResponseAlbum {
-    id: u64,
     title: String,
+    artist: ResponseArtist,
     cover_small: Option<String>,
     cover_medium: Option<String>,
     cover_big: Option<String>,
@@ -69,6 +61,12 @@ impl ResponseAlbum {
             _ => None,
         }
     }
+
+    /// Check if the album is a fuzzy match (artist/album don't match exactly)
+    fn is_fuzzy_match(&self, nartist: Option<&str>, nalbum: &str) -> bool {
+        nartist.is_some_and(|nartist| normalize(&self.artist.name) != nartist)
+            || (normalize(&self.title) != nalbum)
+    }
 }
 
 #[async_trait::async_trait]
@@ -81,29 +79,19 @@ impl Source for Deezer {
     ) -> anyhow::Result<Vec<Cover>> {
         let nartist = artist.map(normalize);
         let nalbum = normalize(album);
-        let album_phrase = query_phrase(album);
-        let query = if let Some(artist) = artist {
-            // Deezer returns no results when the artist field is combined with any other field
-            format!("{artist} album:{album_phrase}")
-        } else {
-            format!("album:{album_phrase}")
-        };
+        // Deezer returns no or unrelated results for field-scoped queries
+        let query = artist.map_or_else(|| album.to_owned(), |artist| format!("{artist} {album}"));
         let url_params = [("q", query.as_str()), ("order", "RANKING")];
 
         // Note: source has pagination but getting the first 25 seems enough
         #[expect(clippy::unwrap_used)]
         let search_url =
-            Url::parse_with_params("https://api.deezer.com/search", url_params).unwrap();
+            Url::parse_with_params("https://api.deezer.com/search/album", url_params).unwrap();
         let resp: Response = http.get_json(search_url).await?;
 
         let mut results = Vec::new();
-        for (rank, result) in resp
-            .data
-            .into_iter()
-            .unique_by(|t| (t.artist.id, t.album.id))
-            .enumerate()
-        {
-            let Some(thumbnail_url_str) = result.album.cover_small.as_deref() else {
+        for (rank, result) in resp.data.into_iter().enumerate() {
+            let Some(thumbnail_url_str) = result.cover_small.as_deref() else {
                 continue;
             };
             let thumbnail_url: Url = thumbnail_url_str
@@ -111,7 +99,7 @@ impl Source for Deezer {
                 .with_context(|| format!("Failed to parse thumbnail URL {thumbnail_url_str:?}"))?;
 
             for &(key, size) in COVER_SIZES {
-                let Some(url_str) = result.album.cover_url(key) else {
+                let Some(url_str) = result.cover_url(key) else {
                     continue;
                 };
                 let url: Url = url_str
@@ -126,10 +114,7 @@ impl Source for Deezer {
                     source_name: SourceName::Deezer,
                     source_http: Arc::clone(http),
                     relevance: source::Relevance {
-                        fuzzy: nartist
-                            .as_ref()
-                            .is_some_and(|nartist| &normalize(&result.artist.name) != nartist)
-                            || (normalize(&result.album.title) != nalbum),
+                        fuzzy: result.is_fuzzy_match(nartist.as_deref(), &nalbum),
                         ..DEEZER_RELEVANCE
                     },
                     rank,
@@ -172,21 +157,57 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn has_exact_result_quoted_album() {
+    async fn has_exact_results() {
         let _ = simple_logger::init_with_env();
         let source = Deezer;
         let mut http = test_http(&source, SourceName::Deezer);
-        assert!(
-            source
-                .search(
-                    Some("B.B. King"),
-                    "Live \"Now Appearing\" At Ole Miss",
-                    &mut http
-                )
-                .await
-                .unwrap()
+        for (artist, album) in [
+            (Some("B.B. King"), "Live \"Now Appearing\" At Ole Miss"),
+            (Some("Björk"), "Vespertine"),
+            (Some("Queen"), "Jazz"),
+            (None, "Pulp Fiction (Music From The Motion Picture)"),
+        ] {
+            assert!(
+                source
+                    .search(artist, album, &mut http)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|c| c.relevance.is_reference()),
+            );
+        }
+    }
+
+    #[test]
+    fn album_is_fuzzy_match() {
+        let album = |artist: &str, title: &str| ResponseAlbum {
+            title: title.to_owned(),
+            artist: ResponseArtist {
+                name: artist.to_owned(),
+            },
+            cover_small: None,
+            cover_medium: None,
+            cover_big: None,
+            cover_xl: None,
+        };
+        let albums = [
+            album("Queen", "Jazz"),
+            album("Jazz New York", "Jazz"),
+            album("Queen", "New York Jazz"),
+        ];
+        assert_eq!(
+            albums
                 .iter()
-                .any(|c| c.relevance.is_reference()),
+                .map(|a| a.is_fuzzy_match(Some("queen"), "jazz"))
+                .collect::<Vec<_>>(),
+            [false, true, true]
+        );
+        assert_eq!(
+            albums
+                .iter()
+                .map(|a| a.is_fuzzy_match(None, "jazz"))
+                .collect::<Vec<_>>(),
+            [false, false, true]
         );
     }
 
