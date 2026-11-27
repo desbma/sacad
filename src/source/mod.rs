@@ -232,13 +232,25 @@ pub(crate) mod tests {
     where
         S: Source,
     {
+        test_http_with_rate_limit(source, source_name, source.rate_limit().as_ref())
+    }
+
+    /// Build an HTTP client with the source settings, a given rate limit and the shared test cache
+    pub(crate) fn test_http_with_rate_limit<S>(
+        source: &S,
+        source_name: SourceName,
+        rate_limit: Option<&RateLimit>,
+    ) -> Arc<SourceHttpClient>
+    where
+        S: Source,
+    {
         Arc::new(
             SourceHttpClient::new(
                 source_name,
                 source.user_agent(),
                 source.timeout(),
                 source.common_headers(),
-                source.rate_limit().as_ref(),
+                rate_limit,
                 TEST_CACHE_DIR.path(),
             )
             .unwrap(),

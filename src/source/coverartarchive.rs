@@ -244,7 +244,7 @@ impl CoverArtArchive {
         R: serde::de::DeserializeOwned + Send,
     {
         let fetch = || async { http.get_json(url.clone()).await };
-        // Sometimes the server can return 503 or connect error, even if we respect rate limit
+        // Sometimes requests fail transiently, even if we respect rate limit
         // so add retry logic with exponential backoff
         fetch
             .retry(
@@ -255,10 +255,15 @@ impl CoverArtArchive {
                     .with_max_delay(Duration::from_secs(10))
                     .with_max_times(10),
             )
-            .when(|err| {
-                err.downcast_ref::<reqwest::Error>().is_some_and(|err| {
-                    err.is_connect() || err.status() == Some(StatusCode::SERVICE_UNAVAILABLE)
-                })
+            .adjust(|err, delay| {
+                let delay = delay?;
+                let err = err.downcast_ref::<reqwest::Error>()?;
+                // Skip the backoff after a timeout because the request has already waited
+                if err.is_timeout() {
+                    return Some(Duration::ZERO);
+                }
+                (err.is_connect() || err.status() == Some(StatusCode::SERVICE_UNAVAILABLE))
+                    .then_some(delay)
             })
             .notify(|err, dur: Duration| {
                 log::warn!(
@@ -273,10 +278,19 @@ impl CoverArtArchive {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        io::{self, BufRead as _, Write as _},
+        iter,
+        net::TcpListener,
+        thread,
+    };
+
+    use tokio::time;
+
     use super::*;
     use crate::source::tests::{
         source_has_results, source_has_results_compilation, source_has_results_korean,
-        source_no_results, test_http,
+        source_no_results, test_http, test_http_with_rate_limit,
     };
 
     #[tokio::test]
@@ -342,6 +356,69 @@ mod tests {
             .await
             .unwrap();
         assert!(covers.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn get_json_retries_timeout_without_delay() {
+        let _ = simple_logger::init_with_env();
+        // Leave connections queued until the HTTP requests time out
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!(
+            "http://{addr}/timeout",
+            addr = listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        let source = CoverArtArchive;
+        let mut http = test_http_with_rate_limit(&source, SourceName::CoverArtArchive, None);
+
+        let start = time::Instant::now();
+        let err = source
+            .get_json::<serde_json::Value>(&mut http, url)
+            .await
+            .unwrap_err();
+        let elapsed = start.elapsed();
+
+        listener.set_nonblocking(true).unwrap();
+        let connection_count = iter::from_fn(|| listener.accept().ok()).count();
+        assert!(err.downcast_ref::<reqwest::Error>().unwrap().is_timeout());
+        assert_eq!(connection_count, 11);
+        assert_eq!(elapsed.as_secs(), 110);
+    }
+
+    #[tokio::test]
+    async fn get_json_retries_unavailable_with_backoff() {
+        let _ = simple_logger::init_with_env();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!(
+            "http://{addr}/unavailable",
+            addr = listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        let server = thread::spawn(move || {
+            for response in [
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                // Consume the request headers before answering
+                io::BufReader::new(&stream)
+                    .lines()
+                    .map(Result::unwrap)
+                    .take_while(|line| !line.is_empty())
+                    .for_each(drop);
+                stream.write_all(response.as_bytes()).unwrap();
+            }
+        });
+        let source = CoverArtArchive;
+        let mut http = test_http_with_rate_limit(&source, SourceName::CoverArtArchive, None);
+
+        let start = time::Instant::now();
+        let json: serde_json::Value = source.get_json(&mut http, url).await.unwrap();
+        let elapsed = start.elapsed();
+
+        server.join().unwrap();
+        assert_eq!(json, serde_json::json!({}));
+        assert!(elapsed >= Duration::from_secs(1));
     }
 
     #[tokio::test]

@@ -54,6 +54,9 @@ tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-th
 typed_floats = { version = "1.0.7", default-features = false, features = ["compiler_hints", "ensure_no_undefined_behavior", "std"] }
 unicode-normalization = { version = "0.1.26", default-features = false, features = ["std"] }
 
+[dev-dependencies]
+tokio = { version = "1.54.1", default-features = false, features = ["test-util"] }
+
 [[bin]]
 name = "sacad_gen_extras"
 required-features = ["generate-extras"]
