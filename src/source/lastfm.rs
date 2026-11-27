@@ -21,17 +21,17 @@ use crate::{
 /// Last.fm cover source
 pub(crate) struct LastFm;
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct Response {
     album: Vec<ResponseAlbum>,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct ResponseAlbum {
     image: Vec<ResponseImage>,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct ResponseImage {
     #[serde(rename = "$value", default)]
     url: String,

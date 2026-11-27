@@ -15,17 +15,17 @@ use crate::{
 /// Deezer cover source
 pub(crate) struct Deezer;
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 struct Response {
     data: Vec<ResponseAlbum>,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 struct ResponseArtist {
     name: String,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 struct ResponseAlbum {
     title: String,
     artist: ResponseArtist,
@@ -35,14 +35,6 @@ struct ResponseAlbum {
     cover_xl: Option<String>,
 }
 
-/// Cover sizes available from Deezer API
-const COVER_SIZES: &[(&str, u32)] = &[
-    ("cover_small", 56),
-    ("cover_medium", 250),
-    ("cover_big", 500),
-    ("cover_xl", 1000),
-];
-
 /// Default relevance for Deezer covers
 const DEEZER_RELEVANCE: source::Relevance = source::Relevance {
     fuzzy: false,
@@ -51,17 +43,6 @@ const DEEZER_RELEVANCE: source::Relevance = source::Relevance {
 };
 
 impl ResponseAlbum {
-    /// Get cover URL by size key
-    fn cover_url(&self, key: &str) -> Option<&str> {
-        match key {
-            "cover_small" => self.cover_small.as_deref(),
-            "cover_medium" => self.cover_medium.as_deref(),
-            "cover_big" => self.cover_big.as_deref(),
-            "cover_xl" => self.cover_xl.as_deref(),
-            _ => None,
-        }
-    }
-
     /// Check if the album is a fuzzy match (artist/album don't match exactly)
     fn is_fuzzy_match(&self, nartist: Option<&str>, nalbum: &str) -> bool {
         nartist.is_some_and(|nartist| normalize(&self.artist.name) != nartist)
@@ -98,8 +79,15 @@ impl Source for Deezer {
                 .parse()
                 .with_context(|| format!("Failed to parse thumbnail URL {thumbnail_url_str:?}"))?;
 
-            for &(key, size) in COVER_SIZES {
-                let Some(url_str) = result.cover_url(key) else {
+            // Cover sizes available from Deezer API
+            for (url_str, size) in [
+                (Some(thumbnail_url_str), 56),
+                (result.cover_medium.as_deref(), 250),
+                (result.cover_big.as_deref(), 500),
+                (result.cover_xl.as_deref(), 1000),
+            ] {
+                // Larger sizes are optional once the thumbnail is present
+                let Some(url_str) = url_str else {
                     continue;
                 };
                 let url: Url = url_str

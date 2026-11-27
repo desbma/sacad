@@ -17,18 +17,17 @@ use crate::{
 /// Itunes cover source
 pub(crate) struct Itunes;
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 struct Response {
     results: Vec<ResponseResult>,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ResponseResult {
     collection_name: String,
     artist_name: String,
     artwork_url_60: String,
-    artwork_url_100: String,
 }
 
 /// Default relevance for Itunes covers

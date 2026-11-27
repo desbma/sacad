@@ -19,13 +19,13 @@ use crate::{
 /// Cover Art Archive cover source
 pub(crate) struct CoverArtArchive;
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 struct MusicBrainzReleaseSearchResponse {
     releases: Vec<MusicBrainzRelease>,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 struct MusicBrainzRelease {
     id: String,
@@ -50,30 +50,30 @@ impl MusicBrainzRelease {
     }
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 struct ArtistCredit {
     name: String,
     artist: Artist,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 struct Artist {
     name: String,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 struct CoverArtResponse {
     images: Vec<CoverArtImage>,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 struct CoverArtImage {
     image: String,
     front: bool,
     thumbnails: CoverArtThumbnails,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 struct CoverArtThumbnails {
     #[serde(rename = "250")]
     small: Option<String>,

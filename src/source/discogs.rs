@@ -34,19 +34,19 @@ const DISCOGS_RELEVANCE: source::Relevance = source::Relevance {
     unrelated_risk: false,
 };
 
-#[derive(Debug, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 struct Response {
     results: Vec<ResponseResult>,
 }
 
-#[derive(Debug, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 struct ResponseResult {
     thumb: String,
     cover_image: String,
     formats: Vec<ResponseResultFormat>,
 }
 
-#[derive(Debug, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 struct ResponseResultFormat {
     name: String,
 }
