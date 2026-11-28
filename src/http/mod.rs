@@ -2,7 +2,6 @@
 
 use std::{
     collections::{HashMap, VecDeque, hash_map},
-    fmt,
     io::Write,
     num::NonZeroUsize,
     path::{Path, PathBuf},
@@ -221,8 +220,12 @@ impl SourceHttpClient {
             .await?)
     }
 
-    /// Send a GET request to URL with retries, or get it from cache
-    async fn get_api(&self, url: Url) -> anyhow::Result<Vec<u8>> {
+    /// Get and parse the response for URL from cache or network, caching only parseable ones
+    async fn get_api<R>(
+        &self,
+        url: Url,
+        parse: impl FnOnce(&[u8]) -> anyhow::Result<R>,
+    ) -> anyhow::Result<R> {
         log::trace!("GET {url}");
         let cache_key = url.as_str();
         if let Some(cache_hit) = self
@@ -231,7 +234,7 @@ impl SourceHttpClient {
             .with_context(|| format!("Cache retrieval failed for key {cache_key:?}"))?
         {
             log::trace!("Cache hit for key {cache_key:?}");
-            return Ok(cache_hit);
+            return parse(&cache_hit);
         }
         let fetch = || async {
             self.wait().await;
@@ -269,8 +272,9 @@ impl SourceHttpClient {
             })
             .await
             .with_context(|| format!("HTTP error for URL {cache_key:?}"))?;
+        let r = parse(&data)?;
         self.api_cache.set(cache_key, &data)?;
-        Ok(data.into())
+        Ok(r)
     }
 
     /// Send a GET request to URL or get it from cache, parse response as JSON
@@ -278,22 +282,24 @@ impl SourceHttpClient {
     where
         R: serde::de::DeserializeOwned,
     {
-        let data = self.get_api(url).await?;
-        log::trace!("{}", String::from_utf8_lossy(&data));
-        let r: R = serde_json::from_slice(&data)?;
-        Ok(r)
+        self.get_api(url, |data| {
+            log::trace!("{}", String::from_utf8_lossy(data));
+            Ok(serde_json::from_slice(data)?)
+        })
+        .await
     }
 
     /// Send a GET request to URL or get it from cache, parse response as XML
     pub(crate) async fn get_xml<R>(&self, url: Url) -> anyhow::Result<R>
     where
-        R: fmt::Debug + serde::de::DeserializeOwned,
+        R: serde::de::DeserializeOwned,
     {
-        let data = self.get_api(url).await?;
-        let data_s = str::from_utf8(&data).context("Failed to decode string")?;
-        log::trace!("{data_s}");
-        let r: R = quick_xml::de::from_str(data_s)?;
-        Ok(r)
+        self.get_api(url, |data| {
+            let data_s = str::from_utf8(data).context("Failed to decode string")?;
+            log::trace!("{data_s}");
+            Ok(quick_xml::de::from_str(data_s)?)
+        })
+        .await
     }
 }
 
@@ -342,7 +348,7 @@ impl RateLimitWindow {
 #[cfg(test)]
 mod tests {
     use std::{
-        io::{self, BufRead as _, Read as _},
+        io::{self, BufRead as _},
         iter,
         net::TcpListener,
         thread,
@@ -373,14 +379,22 @@ mod tests {
     }
 
     /// Answer successive requests on `listener` with `responses`, from a new thread
-    fn spawn_test_server(listener: TcpListener, responses: Vec<String>) -> thread::JoinHandle<()> {
+    fn spawn_test_server<const N: usize>(
+        listener: TcpListener,
+        responses: [(StatusCode, &'static str); N],
+    ) -> thread::JoinHandle<()> {
         thread::spawn(move || {
-            for response in responses {
+            for (status, body) in responses {
                 let (mut stream, _) = listener.accept().unwrap();
                 // Consume the request headers before answering
                 let mut reader = io::BufReader::new(&stream);
                 while reader.skip_until(b'\n').unwrap() > 2 {}
-                stream.write_all(response.as_bytes()).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{body}",
+                    len = body.len()
+                )
+                .unwrap();
             }
         })
     }
@@ -389,13 +403,7 @@ mod tests {
     async fn assert_get_json_retries_with_backoff(status: StatusCode) {
         let _ = simple_logger::init_with_env();
         let (listener, url) = bind_test_server(status.as_str());
-        let server = spawn_test_server(
-            listener,
-            vec![
-                format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
-                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".to_owned(),
-            ],
-        );
+        let server = spawn_test_server(listener, [(status, ""), (StatusCode::OK, "{}")]);
         let http = test_http(&RateLimit::requests_per(1, Duration::ZERO));
 
         let start = Instant::now();
@@ -465,14 +473,7 @@ mod tests {
     #[tokio::test]
     async fn download_cover_ignores_rate_limit() {
         let (listener, url) = bind_test_server("cover.jpg");
-        let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0; 1024];
-            let _ = stream.read(&mut request).unwrap();
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                .unwrap();
-        });
+        let server = spawn_test_server(listener, [(StatusCode::OK, "")]);
         let http = test_http(&RateLimit::requests_per(1, Duration::from_hours(1)));
 
         http.download_cover(url, Vec::new()).await.unwrap();
@@ -495,19 +496,26 @@ mod tests {
     #[tokio::test]
     async fn get_json_does_not_retry_not_found() {
         let (listener, url) = bind_test_server("404");
-        let server = spawn_test_server(
-            listener,
-            vec![
-                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    .to_owned(),
-            ],
-        );
+        let server = spawn_test_server(listener, [(StatusCode::NOT_FOUND, "")]);
         let http = test_http(&RateLimit::requests_per(1, Duration::ZERO));
 
         let err = http.get_json::<serde_json::Value>(url).await.unwrap_err();
         server.join().unwrap();
 
         assert_eq!(status(&err), Some(StatusCode::NOT_FOUND));
+    }
+
+    #[tokio::test]
+    async fn get_json_does_not_cache_unparseable_response() {
+        let (listener, url) = bind_test_server("unparseable");
+        let server = spawn_test_server(listener, [(StatusCode::OK, "{}"), (StatusCode::OK, "[1]")]);
+        let http = test_http(&RateLimit::requests_per(1, Duration::ZERO));
+
+        http.get_json::<Vec<u32>>(url.clone()).await.unwrap_err();
+        let json: Vec<u32> = http.get_json(url).await.unwrap();
+        server.join().unwrap();
+
+        assert_eq!(json, vec![1]);
     }
 
     #[tokio::test]
