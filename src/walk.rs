@@ -111,8 +111,6 @@ impl Iterator for AudioFileIterator {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::Ordering;
-
     use super::*;
 
     fn create_file<P>(dir: P, ext: &str) -> PathBuf

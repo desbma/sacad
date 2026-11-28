@@ -69,9 +69,13 @@ tests-ffmpeg = []
 
 [lints.rust]
 # https://doc.rust-lang.org/rustc/lints/listing/allowed-by-default.html
+ambiguous_negative_literals = "warn"
+closure_returning_async_block = "warn"
 explicit_outlives_requirements = "warn"
+impl_trait_redundant_captures = "warn"
 missing_docs = "warn"
 non_ascii_idents = "deny"
+redundant_imports = "warn"
 redundant_lifetimes = "warn"
 single_use_lifetimes = "warn"
 unit_bindings = "warn"
@@ -79,6 +83,7 @@ unreachable_pub = "warn"
 unsafe_code = "forbid"
 # unused_crate_dependencies = "warn"
 unused_lifetimes = "warn"
+unused_macro_rules = "warn"
 unused_qualifications = "warn"
 
 [lints.clippy]
@@ -127,6 +132,7 @@ self_named_module_files = "warn"
 semicolon_inside_block = "warn"
 shadow_unrelated = "warn"
 str_to_string = "warn"
+string_add = "warn"
 string_lit_chars_any = "warn"
 string_slice = "warn"
 tests_outside_test_module = "warn"

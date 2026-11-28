@@ -236,7 +236,7 @@ impl SourceHttpClient {
             log::trace!("Cache hit for key {cache_key:?}");
             return parse(&cache_hit);
         }
-        let fetch = || async {
+        let fetch = async || {
             self.wait().await;
             self.client
                 .get(url.clone())

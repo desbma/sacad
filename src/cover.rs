@@ -463,7 +463,7 @@ mod tests {
             "http://www.jesus-is-savior.com/Evils%20in%20America/Rock-n-Roll/highway_to_hell-large.jpg",
             "https://i.discogs.com/nBZXSMXtM2aj2WNtaLm61eGeKJlqLKfjoY8EtiUjwHQ/rs:fit/g:sm/q:90/h:600/w:593/czM6Ly9kaXNjb2dz/LWRhdGFiYXNlLWlt/YWdlcy9SLTU0NjY1/ODYtMTM5NDA5Mzcz/Ny0xMjYyLmpwZWc.jpeg",
         ];
-        let img_buffers = futures::future::join_all(urls.iter().map(|url| async {
+        let img_buffers = futures::future::join_all(urls.iter().map(async |url| {
             let resp = reqwest::get(*url)
                 .await
                 .unwrap()

@@ -139,9 +139,7 @@ pub fn embed_cover(img_path: &Path, audio_filepaths: Vec<PathBuf>) -> anyhow::Re
 mod tests {
     use std::{
         io::Write as _,
-        path::PathBuf,
         process::{Command, Stdio},
-        sync::LazyLock,
     };
 
     use lofty::tag::TagExt as _;
