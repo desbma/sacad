@@ -16,16 +16,16 @@ lto = true
 codegen-units = 1
 
 [dependencies]
-anyhow = { version = "1.0.104", default-features = false, features = ["std", "backtrace"] }
+anyhow = { version = "1.0.105", default-features = false, features = ["std", "backtrace"] }
 async-channel = { version = "2.5.0", default-features = false, features = ["std"] }
 async-trait = { version = "0.1.92", default-features = false }
 backon = { version = "1.6.0", default-features = false, features = ["std", "std-blocking-sleep", "tokio-sleep"] }
 # forked to remove bloated image dependency tree
 blockhash = { version = "1.0.0", git = "https://github.com/desbma/blockhash", branch = "sacad", default-features = false, features = ["std", "image"] }
-clap = { version = "4.6.7", default-features = false, features = ["std", "color", "help", "usage", "error-context", "suggestions", "derive"] }
-clap_complete = { version = "4.6.11", default-features = false, optional = true }
-clap_mangen = { version = "0.3.3", default-features = false, optional = true }
-const_format = { version = "0.2.36", default-features = false }
+clap = { version = "4.6.10", default-features = false, features = ["std", "color", "help", "usage", "error-context", "suggestions", "derive"] }
+clap_complete = { version = "4.6.12", default-features = false, optional = true }
+clap_mangen = { version = "0.3.4", default-features = false, optional = true }
+const_format = { version = "0.2.37", default-features = false }
 deunicode = { version = "1.6.2", default-features = false, features = ["alloc"] }
 directories = { version = "6.0.0", default-features = false }
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
@@ -37,12 +37,13 @@ indicatif = { version = "0.18.6", default-features = false, features = ["improve
 itertools = { version = "0.15.0", default-features = false, features = ["use_alloc", "use_std"] }
 # pinned because 0.23 removed ItemKey::Unknown, needed to read custom tags
 lofty = { version = "=0.22.4", default-features = false }
-log = { version = "0.4.34", default-features = false, features = ["max_level_trace", "release_max_level_debug", "std"] }
-lz4_flex = { version = "0.14.0", default-features = false, features = ["std"] }
+log = { version = "0.4.35", default-features = false, features = ["max_level_trace", "release_max_level_debug", "std"] }
+lz4_flex = { version = "0.14.2", default-features = false, features = ["std"] }
 oxipng = { version = "10.2.1", default-features = false, features = ["parallel"] }
+# kept at 0.12 until tokio, which also depends on it, moves to 0.13
 parking_lot = { version = "0.12.5", default-features = false }
 quick-xml = { version = "0.42.0", default-features = false, features = ["serialize"] }
-redb = { version = "4.4.0", default-features = false }
+redb = { version = "5.0.0", default-features = false, features = ["std"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "rustls", "gzip", "system-proxy", "socks", "stream"] }
 serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "1.0.154", default-features = false, features = ["std"] }

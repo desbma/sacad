@@ -13,7 +13,7 @@ use anyhow::Context as _;
 use backon::BlockingRetryable as _;
 use const_format::formatcp;
 use parking_lot::Mutex;
-use redb::ReadableDatabase as _;
+use redb::{ReadableDatabase as _, ReadableTable as _};
 use tokio::sync::Mutex as AsyncMutex;
 
 /// Cache entry, as set in database
@@ -209,7 +209,7 @@ impl<C: Compressor> Cache<C> {
         }
         db_write.commit()?;
         if removed > 0 {
-            self.db.compact()?;
+            self.db.compact(redb::CompactionMode::Balanced)?;
         }
         Ok(removed)
     }
