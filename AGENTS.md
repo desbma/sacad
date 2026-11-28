@@ -26,7 +26,7 @@ cargo check
 cargo clippy --all-targets --all-features
 
 # Check formatting
-cargo +nightly fmt --check -- --config imports_granularity=Crate --config group_imports=StdExternalCrate
+cargo +nightly fmt --check -- --config imports_granularity=Crate --config group_imports=StdExternalCrate --config hex_literal_case=Lower --config format_macro_matchers=true
 
 # Run tests
 cargo test --all-features

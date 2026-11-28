@@ -29,7 +29,7 @@ impl PerceptualHash {
 
     #[cfg(test)]
     pub(crate) fn test_value2() -> Self {
-        Self(blockhash::Blockhash64::from([0xFF; 8]))
+        Self(blockhash::Blockhash64::from([0xff; 8]))
     }
 }
 
