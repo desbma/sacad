@@ -1,5 +1,36 @@
 # Changelog
 
+## 3.0.5 - 2026-11-28
+
+### <!-- 01 -->💡 Features
+
+- recurse: Support multiple albums per directory ([f6ef0c8](https://github.com/desbma/sacad/commit/f6ef0c8dd4f151891f50ef13d400ca8607fedf9f) by desbma)
+- coverartarchive: Retry on http timeouts ([cfc9b5f](https://github.com/desbma/sacad/commit/cfc9b5f6fee3c98920acf0a03532aeeb63697809) by desbma)
+- http: Share clients across searches to respect rate limits ([a59857d](https://github.com/desbma/sacad/commit/a59857dcb9249f470665ed82f3bc7b6c379f5d74) by desbma)
+- http: Enforce sliding window rate limits ([62b4aa3](https://github.com/desbma/sacad/commit/62b4aa3e8abe3f218d20eabb4d90054f228e3b72) by desbma)
+- http: Share retry logic across all sources ([984e1ab](https://github.com/desbma/sacad/commit/984e1ab12fb742c294ed8911e0f0f77e77cbc89a) by desbma)
+
+### <!-- 02 -->🐛 Bug fixes
+
+- deezer: Avoid field-scoped search queries ([89f88c1](https://github.com/desbma/sacad/commit/89f88c1b8c4a77c03a743aac899437d54685aeca) by desbma)
+- http: Avoid caching broken responses ([43e4463](https://github.com/desbma/sacad/commit/43e4463170cbf4cb5c269499b8d2db928922489e) by desbma)
+
+### <!-- 09 -->🤖 Continuous integration
+
+- Update actions ([c20a820](https://github.com/desbma/sacad/commit/c20a820e84e73e0fd342c049ed813239603b8af8) by desbma)
+
+### <!-- 10 -->🧰 Miscellaneous tasks
+
+- Update dependencies ([bbe655b](https://github.com/desbma/sacad/commit/bbe655b460dfdc27acf2ea34dd1285a43f195fb5) by desbma)
+- Update dependencies ([c9684f5](https://github.com/desbma/sacad/commit/c9684f5aafecc9445554a749761969ea026f9740) by desbma)
+- Minor cleanups ([bc0b8b6](https://github.com/desbma/sacad/commit/bc0b8b6322e448aacc322a564bbbee5b23f027f4) by desbma)
+- Update fmt command ([1a7d9bd](https://github.com/desbma/sacad/commit/1a7d9bddbff2cc808fcd1bab11bd8f854241948f) by desbma)
+- Update dependencies ([46e04e6](https://github.com/desbma/sacad/commit/46e04e64b2ba9050600e43d518ce7cab2336e0b7) by desbma)
+- Update lints ([ff44ace](https://github.com/desbma/sacad/commit/ff44ace680040e113b86199a16f513cb6dd7ffd6) by desbma)
+- Update release script ([04e7d9d](https://github.com/desbma/sacad/commit/04e7d9dc2d6f2f802cc955aaa82101e07ebd7368) by desbma)
+
+______________________________________________________________________
+
 ## 3.0.4 - 2026-10-22
 
 ### <!-- 08 -->🏗 Build
