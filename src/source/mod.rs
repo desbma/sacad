@@ -133,11 +133,6 @@ pub(crate) trait Source: Sync + Send {
         http::USER_AGENT
     }
 
-    /// Get total timeout to use for each request
-    fn timeout(&self) -> Duration {
-        Duration::from_secs(10)
-    }
-
     /// Get HTTP headers to use for all requests
     fn common_headers(&self) -> HeaderMap {
         HeaderMap::new()

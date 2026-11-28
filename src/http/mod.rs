@@ -3,6 +3,7 @@
 use std::{
     collections::{HashMap, VecDeque, hash_map},
     io::Write,
+    iter::repeat_n,
     num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock},
@@ -14,6 +15,7 @@ use backon::Retryable as _;
 use cache::Cache;
 use const_format::formatcp;
 use futures_util::StreamExt as _;
+use itertools::Itertools as _;
 use parking_lot::{Mutex, RwLock};
 use reqwest::{IntoUrl, StatusCode, Url};
 use tokio::time::Instant;
@@ -32,6 +34,13 @@ pub(crate) const USER_AGENT: &str = formatcp!(
     env!("CARGO_PKG_NAME"),
     env!("CARGO_PKG_VERSION")
 );
+
+/// Default total timeout of a request
+// Slow servers like Cover Art Archive can take 15 s to answer, and Linux retransmits a lost TCP SYN at 15 s
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(16);
+
+/// Maximum retry count for a timed out request
+const MAX_TIMEOUT_RETRIES: usize = 2;
 
 /// Cache for a source API responses
 type ApiCache = Cache<cache::Lz4Compressor>;
@@ -81,7 +90,7 @@ impl SourceHttpClient {
     ) -> anyhow::Result<Self> {
         let client = reqwest::Client::builder()
             .user_agent(source.user_agent())
-            .timeout(source.timeout())
+            .timeout(REQUEST_TIMEOUT)
             .default_headers(source.common_headers())
             .build()
             .context("Failed to create HTTP client")?;
@@ -246,6 +255,7 @@ impl SourceHttpClient {
                 .bytes()
                 .await
         };
+        let mut timeout_delays = repeat_n(Duration::ZERO, MAX_TIMEOUT_RETRIES);
         // Retry transient failures with exponential backoff
         let data = fetch
             .retry(
@@ -258,7 +268,7 @@ impl SourceHttpClient {
             )
             .adjust(|err, delay| match err.status() {
                 // Skip the backoff after a timeout because the request has already waited
-                _ if err.is_timeout() => delay.map(|_| Duration::ZERO),
+                _ if err.is_timeout() => delay.and(timeout_delays.next()),
                 _ if err.is_connect() => delay,
                 Some(StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS) => delay,
                 Some(_) | None => None,
@@ -267,6 +277,7 @@ impl SourceHttpClient {
                 log::warn!(
                     "Request to {source_name} failed: {err}; retrying in {ms}ms",
                     source_name = self.source_name,
+                    err = anyhow::Chain::new(err).join(": "),
                     ms = dur.as_millis()
                 );
             })
@@ -432,7 +443,7 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let connection_count = iter::from_fn(|| listener.accept().ok()).count();
         assert!(err.downcast_ref::<reqwest::Error>().unwrap().is_timeout());
-        assert_eq!(connection_count, 11);
+        assert_eq!(connection_count, 3);
         assert_eq!(elapsed.as_secs(), expected_secs);
     }
 
@@ -484,12 +495,12 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn get_json_retries_timeout_without_delay() {
-        assert_get_json_retries_timeout(&RateLimit::requests_per(1, Duration::ZERO), 110).await;
+        assert_get_json_retries_timeout(&RateLimit::requests_per(1, Duration::ZERO), 48).await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn get_json_retries_timeout_within_rate_limit() {
-        assert_get_json_retries_timeout(&RateLimit::requests_per(1, Duration::from_secs(20)), 210)
+        assert_get_json_retries_timeout(&RateLimit::requests_per(1, Duration::from_secs(20)), 56)
             .await;
     }
 
