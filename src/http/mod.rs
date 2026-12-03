@@ -1,5 +1,7 @@
 //! Common HTTP code
 
+mod cache;
+
 use std::{
     collections::{HashMap, VecDeque, hash_map},
     io::Write,
@@ -26,8 +28,6 @@ use crate::{
     source::{self, RateLimit, Source},
 };
 
-mod cache;
-
 /// Default user agent unless overriden by source
 pub(crate) const USER_AGENT: &str = formatcp!(
     "{}/{} (https://github.com/desbma/sacad)",
@@ -41,6 +41,11 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(16);
 
 /// Maximum retry count for a timed out request
 const MAX_TIMEOUT_RETRIES: usize = 2;
+
+/// Per source HTTP clients shared across searches
+/// This is needed because we can have at most one cache of each kind per source per process
+static SOURCE_CLIENTS: LazyLock<RwLock<HashMap<SourceName, Arc<SourceHttpClient>>>> =
+    LazyLock::new(RwLock::default);
 
 /// Cache for a source API responses
 type ApiCache = Cache<cache::Lz4Compressor>;
@@ -59,24 +64,6 @@ pub(crate) struct SourceHttpClient {
     thumbnail_cache: Arc<ThumbnailCache>,
     /// Rate limit state
     rate_limit: Arc<RateLimitWindow>,
-}
-
-/// Per source HTTP clients shared across searches
-/// This is needed because we can have at most one cache of each kind per source per process
-static SOURCE_CLIENTS: LazyLock<RwLock<HashMap<SourceName, Arc<SourceHttpClient>>>> =
-    LazyLock::new(RwLock::default);
-
-/// Compute the default cache directory from XDG base directories
-pub(crate) fn default_cache_dir() -> anyhow::Result<PathBuf> {
-    let dirs = directories::ProjectDirs::from("", "", env!("CARGO_PKG_NAME"))
-        .context("Unable to compute cache directory")?;
-    Ok(dirs.cache_dir().to_owned())
-}
-
-/// Get the HTTP status carried by a request error, if any
-pub(crate) fn status(err: &anyhow::Error) -> Option<StatusCode> {
-    err.downcast_ref::<reqwest::Error>()
-        .and_then(reqwest::Error::status)
 }
 
 impl SourceHttpClient {
@@ -341,6 +328,19 @@ impl RateLimitWindow {
         sent.push_back(now);
         None
     }
+}
+
+/// Compute the default cache directory from XDG base directories
+pub(crate) fn default_cache_dir() -> anyhow::Result<PathBuf> {
+    let dirs = directories::ProjectDirs::from("", "", env!("CARGO_PKG_NAME"))
+        .context("Unable to compute cache directory")?;
+    Ok(dirs.cache_dir().to_owned())
+}
+
+/// Get the HTTP status carried by a request error, if any
+pub(crate) fn status(err: &anyhow::Error) -> Option<StatusCode> {
+    err.downcast_ref::<reqwest::Error>()
+        .and_then(reqwest::Error::status)
 }
 
 #[cfg(test)]

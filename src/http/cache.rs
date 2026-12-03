@@ -16,6 +16,15 @@ use parking_lot::Mutex;
 use redb::{ReadableDatabase as _, ReadableTable as _};
 use tokio::sync::Mutex as AsyncMutex;
 
+/// External (file) database format version
+const EXTERNAL_FORMAT_VERSION: usize = 1;
+/// Internal (scheme/content) database format version
+const INTERNAL_FORMAT_VERSION: usize = 1;
+
+/// redb table for cache
+const REDB_TABLE: redb::TableDefinition<&str, CacheEntryInner> =
+    redb::TableDefinition::new(formatcp!("cache_v{}", INTERNAL_FORMAT_VERSION));
+
 /// Cache entry, as set in database
 type CacheEntryInner = (u64, Vec<u8>);
 
@@ -114,15 +123,6 @@ pub(crate) enum CacheError {
     #[error("Cache update error: {0}")]
     Update(anyhow::Error),
 }
-
-/// External (file) database format version
-const EXTERNAL_FORMAT_VERSION: usize = 1;
-/// Internal (scheme/content) database format version
-const INTERNAL_FORMAT_VERSION: usize = 1;
-
-/// redb table for cache
-const REDB_TABLE: redb::TableDefinition<&str, CacheEntryInner> =
-    redb::TableDefinition::new(formatcp!("cache_v{}", INTERNAL_FORMAT_VERSION));
 
 impl<C: Compressor> Cache<C> {
     /// Create a new cache instance in a given base directory

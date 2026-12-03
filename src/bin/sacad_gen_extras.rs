@@ -56,8 +56,8 @@ fn main() -> anyhow::Result<()> {
 #[cfg(not(unix))]
 fn main() {}
 
-#[expect(clippy::tests_outside_test_module)]
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use clap::CommandFactory as _;
 

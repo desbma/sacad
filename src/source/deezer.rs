@@ -12,6 +12,13 @@ use crate::{
     source::{self, RateLimit, Source, normalize},
 };
 
+/// Default relevance for Deezer covers
+const DEEZER_RELEVANCE: source::Relevance = source::Relevance {
+    fuzzy: false,
+    only_front_covers: true,
+    unrelated_risk: false,
+};
+
 /// Deezer cover source
 pub(crate) struct Deezer;
 
@@ -34,13 +41,6 @@ struct ResponseAlbum {
     cover_big: Option<String>,
     cover_xl: Option<String>,
 }
-
-/// Default relevance for Deezer covers
-const DEEZER_RELEVANCE: source::Relevance = source::Relevance {
-    fuzzy: false,
-    only_front_covers: true,
-    unrelated_risk: false,
-};
 
 impl ResponseAlbum {
     /// Check if the album is a fuzzy match (artist/album don't match exactly)

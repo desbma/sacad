@@ -13,6 +13,22 @@ use lofty::{
     picture, tag,
 };
 
+static ARTIST_KEYS: LazyLock<Vec<tag::ItemKey>> =
+    LazyLock::new(|| vec![tag::ItemKey::AlbumArtist, tag::ItemKey::TrackArtist]);
+static ALBUM_KEYS: LazyLock<Vec<tag::ItemKey>> = LazyLock::new(|| {
+    vec![
+        tag::ItemKey::Unknown("_ALBUM".to_owned()),
+        tag::ItemKey::AlbumTitle,
+    ]
+});
+
+/// Default value for various artists
+pub const DEFAULT_VARIOUS_ARTISTS_VALUE: &str = "Various Artists";
+
+/// Values for the artist tag, which make sacad assume it is various artists
+static VARIOUS_ARTISTS: LazyLock<HashSet<&str>> =
+    LazyLock::new(|| ["various", "various artists"].into_iter().collect());
+
 /// File tags
 #[derive(Debug, Eq, Hash, PartialEq)]
 pub struct Tags {
@@ -23,15 +39,6 @@ pub struct Tags {
     /// If requested, whether file has embedded cover or not
     pub has_embedded_cover: Option<bool>,
 }
-
-static ARTIST_KEYS: LazyLock<Vec<tag::ItemKey>> =
-    LazyLock::new(|| vec![tag::ItemKey::AlbumArtist, tag::ItemKey::TrackArtist]);
-static ALBUM_KEYS: LazyLock<Vec<tag::ItemKey>> = LazyLock::new(|| {
-    vec![
-        tag::ItemKey::Unknown("_ALBUM".to_owned()),
-        tag::ItemKey::AlbumTitle,
-    ]
-});
 
 fn extract_tag<'a>(
     tags: &'a tag::Tag,
@@ -97,13 +104,6 @@ pub fn group_by_metadata(
     (groups, untagged)
 }
 
-/// Default value for various artists
-pub const DEFAULT_VARIOUS_ARTISTS_VALUE: &str = "Various Artists";
-
-/// Values for the artist tag, which make sacad assume it is various artists
-static VARIOUS_ARTISTS: LazyLock<HashSet<&str>> =
-    LazyLock::new(|| ["various", "various artists"].into_iter().collect());
-
 /// Return true if artist string indicates "various artists" album
 fn is_various_artist(artist: &str) -> bool {
     VARIOUS_ARTISTS.contains(artist.to_lowercase().as_str())
@@ -146,6 +146,19 @@ mod tests {
 
     use super::*;
 
+    macro_rules! ffmpeg_test {
+        ($item:item) => {
+            #[cfg_attr(
+                not(feature = "tests-ffmpeg"),
+                ignore = "tests-ffmpeg feature is not set"
+            )]
+            #[test]
+            $item
+        };
+    }
+
+    static TEST_COVER_PNG: LazyLock<Vec<u8>> = LazyLock::new(generate_test_png);
+
     fn generate_test_png() -> Vec<u8> {
         let output = Command::new("ffmpeg")
             .args([
@@ -170,8 +183,6 @@ mod tests {
 
         output.stdout
     }
-
-    static TEST_COVER_PNG: LazyLock<Vec<u8>> = LazyLock::new(generate_test_png);
 
     fn generate_audio_file(
         extension: &str,
@@ -277,17 +288,6 @@ mod tests {
             .unwrap();
         data.extend(fs::read(path).unwrap());
         fs::write(path, data).unwrap();
-    }
-
-    macro_rules! ffmpeg_test {
-        ($item:item) => {
-            #[cfg_attr(
-                not(feature = "tests-ffmpeg"),
-                ignore = "tests-ffmpeg feature is not set"
-            )]
-            #[test]
-            $item
-        };
     }
 
     ffmpeg_test! {

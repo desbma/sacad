@@ -15,6 +15,20 @@ use crate::{
     source::{self, RateLimit, Source, normalize, query_phrase},
 };
 
+/// Thumbnail sizes available from Cover Art Archive
+const THUMBNAIL_SIZES: &[(u32, ThumbnailGetter)] = &[
+    (250, |t| t.small.as_ref()),
+    (500, |t| t.medium.as_ref()),
+    (1200, |t| t.large.as_ref()),
+];
+
+/// Default relevance for Cover Art Archive covers
+const COVERARTARCHIVE_RELEVANCE: source::Relevance = source::Relevance {
+    fuzzy: false,
+    only_front_covers: true,
+    unrelated_risk: false,
+};
+
 /// Cover Art Archive cover source
 pub(crate) struct CoverArtArchive;
 
@@ -84,20 +98,6 @@ struct CoverArtThumbnails {
 
 /// Getter function for thumbnail URL by size
 type ThumbnailGetter = fn(&CoverArtThumbnails) -> Option<&String>;
-
-/// Thumbnail sizes available from Cover Art Archive
-const THUMBNAIL_SIZES: &[(u32, ThumbnailGetter)] = &[
-    (250, |t| t.small.as_ref()),
-    (500, |t| t.medium.as_ref()),
-    (1200, |t| t.large.as_ref()),
-];
-
-/// Default relevance for Cover Art Archive covers
-const COVERARTARCHIVE_RELEVANCE: source::Relevance = source::Relevance {
-    fuzzy: false,
-    only_front_covers: true,
-    unrelated_risk: false,
-};
 
 #[async_trait::async_trait]
 impl Source for CoverArtArchive {

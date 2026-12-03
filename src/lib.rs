@@ -1,5 +1,15 @@
 //! Internal API exposed for `sacad`/`sacad_r` binaries
 
+pub mod cl;
+mod cover;
+#[cfg(all(unix, feature = "generate-extras"))]
+pub mod extras;
+mod http;
+mod perceptual_hash;
+mod source;
+pub mod tags;
+pub mod walk;
+
 use std::{
     cmp::min,
     collections::HashMap,
@@ -19,15 +29,22 @@ use crate::{
     source::{Source, SourceError},
 };
 
-pub mod cl;
-mod cover;
-#[cfg(all(unix, feature = "generate-extras"))]
-pub mod extras;
-mod http;
-mod perceptual_hash;
-mod source;
-pub mod tags;
-pub mod walk;
+/// Status of successful search operation
+pub enum SearchStatus {
+    /// A result was found and downloaded to the given path
+    Found(PathBuf),
+    /// No valid result was found for given query
+    NotFound,
+}
+
+impl Termination for SearchStatus {
+    fn report(self) -> ExitCode {
+        match self {
+            SearchStatus::Found(_) => ExitCode::SUCCESS,
+            SearchStatus::NotFound => ExitCode::FAILURE,
+        }
+    }
+}
 
 /// Search for covers from all sources
 async fn search_all_sources(query: &Arc<SearchQuery>, search: &Arc<SearchOptions>) -> Vec<Cover> {
@@ -138,23 +155,6 @@ async fn compute_perceptual_hashes(results: &[Cover]) -> HashMap<CoverKey, Perce
     .filter_map(Result::ok)
     .flatten()
     .collect()
-}
-
-/// Status of successful search operation
-pub enum SearchStatus {
-    /// A result was found and downloaded to the given path
-    Found(PathBuf),
-    /// No valid result was found for given query
-    NotFound,
-}
-
-impl Termination for SearchStatus {
-    fn report(self) -> ExitCode {
-        match self {
-            SearchStatus::Found(_) => ExitCode::SUCCESS,
-            SearchStatus::NotFound => ExitCode::FAILURE,
-        }
-    }
 }
 
 /// Search for a cover, sort results, and download the first one that succeeds

@@ -20,6 +20,9 @@ use sacad::{
 };
 use strum::IntoEnumIterator as _;
 
+/// The workers are IO bound and limited by source rate limits, so no need for more than that
+const WORKER_COUNT: usize = 8;
+
 /// Unit of work for worker tasks
 #[derive(Debug)]
 struct Work {
@@ -132,9 +135,6 @@ fn read_dir_groups(
         HashMap::new()
     }
 }
-
-/// The workers are IO bound and limited by source rate limits, so no need for more than that
-const WORKER_COUNT: usize = 8;
 
 /// Worker entry point
 async fn worker(

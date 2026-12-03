@@ -18,9 +18,6 @@ use crate::{
     source::{self, RateLimit, Source},
 };
 
-/// Discogs cover source
-pub(crate) struct Discogs;
-
 /// Discogs API key
 const API_KEY: &str = "cGWMOYjQNdWYKXDaxVnR";
 
@@ -33,6 +30,9 @@ const DISCOGS_RELEVANCE: source::Relevance = source::Relevance {
     only_front_covers: false,
     unrelated_risk: false,
 };
+
+/// Discogs cover source
+pub(crate) struct Discogs;
 
 #[derive(serde::Deserialize)]
 struct Response {
@@ -49,29 +49,6 @@ struct ResponseResult {
 #[derive(serde::Deserialize)]
 struct ResponseResultFormat {
     name: String,
-}
-
-/// Try to extract image dimensions from a Discogs image URL.
-/// URLs contain path segments like `w:500` and `h:500`.
-fn parse_image_dimensions(url: &str) -> Option<(u32, u32)> {
-    let mut width = None;
-    let mut height = None;
-
-    for segment in url.split('/').rev() {
-        if let Some(w) = segment.strip_prefix("w:") {
-            width = w.parse().ok();
-        } else if let Some(h) = segment.strip_prefix("h:") {
-            height = h.parse().ok();
-        }
-        if width.is_some() && height.is_some() {
-            break;
-        }
-    }
-
-    match (width, height) {
-        (Some(w), Some(h)) => Some((w, h)),
-        _ => None,
-    }
 }
 
 #[async_trait::async_trait]
@@ -150,6 +127,29 @@ impl Source for Discogs {
     fn rate_limit(&self) -> RateLimit {
         // https://www.discogs.com/developers
         RateLimit::requests_per(60, Duration::from_secs(60))
+    }
+}
+
+/// Try to extract image dimensions from a Discogs image URL.
+/// URLs contain path segments like `w:500` and `h:500`.
+fn parse_image_dimensions(url: &str) -> Option<(u32, u32)> {
+    let mut width = None;
+    let mut height = None;
+
+    for segment in url.split('/').rev() {
+        if let Some(w) = segment.strip_prefix("w:") {
+            width = w.parse().ok();
+        } else if let Some(h) = segment.strip_prefix("h:") {
+            height = h.parse().ok();
+        }
+        if width.is_some() && height.is_some() {
+            break;
+        }
+    }
+
+    match (width, height) {
+        (Some(w), Some(h)) => Some((w, h)),
+        _ => None,
     }
 }
 

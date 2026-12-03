@@ -26,6 +26,9 @@ use crate::{
 /// Duration after which thumbnail cache entries are evicted
 pub(crate) const THUMBNAIL_MAX_AGE: Duration = Duration::from_hours(24 * 365); // One year
 
+/// Width of the aspect ratio deviation bands in which covers rank as equally square
+const RATIO_DEVIATION_BAND_WIDTH: f64 = 0.15;
+
 /// Cover metadata that can be known or uncertain
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub(crate) enum Metadata<T> {
@@ -326,9 +329,6 @@ pub(crate) enum CompareMode<'a> {
     },
 }
 
-/// Width of the aspect ratio deviation bands in which covers rank as equally square
-const RATIO_DEVIATION_BAND_WIDTH: f64 = 0.15;
-
 /// Compute how far an image size is from square, as its long side divided by its short side minus one
 #[expect(clippy::unwrap_used)]
 fn aspect_ratio_deviation((width, height): (u32, u32)) -> PositiveFinite<f64> {
@@ -431,60 +431,6 @@ pub(crate) fn compare(a: &Cover, b: &Cover, mode: &CompareMode) -> cmp::Ordering
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::source::tests::TEST_CACHE_DIR;
-
-    fn make_cover(size_px: (u32, u32), format: Format) -> Cover {
-        Cover {
-            url: reqwest::Url::parse("https://example.com/cover.jpg").unwrap(),
-            thumbnail_url: reqwest::Url::parse("https://example.com/thumb.jpg").unwrap(),
-            size_px: Metadata::known(size_px),
-            format: Metadata::known(format),
-            source_name: SourceName::Deezer,
-            source_http: http::SourceHttpClient::get(SourceName::Deezer, TEST_CACHE_DIR.path())
-                .unwrap(),
-            relevance: Relevance::best(),
-            rank: 1,
-        }
-    }
-
-    fn make_search_opts(size: u32) -> SearchOptions {
-        SearchOptions {
-            size,
-            size_tolerance_prct: 25,
-            cover_sources: vec![SourceName::Deezer],
-        }
-    }
-
-    #[tokio::test]
-    async fn perceptual_hash() {
-        let urls = [
-            "https://is4-ssl.mzstatic.com/image/thumb/Features6/v4/ee/bd/69/eebd6962-9b25-c177-c175-b3b3e641a29d/dj.edqjfvzd.jpg/828x0w.jpg",
-            "http://www.jesus-is-savior.com/Evils%20in%20America/Rock-n-Roll/highway_to_hell-large.jpg",
-            "https://i.discogs.com/nBZXSMXtM2aj2WNtaLm61eGeKJlqLKfjoY8EtiUjwHQ/rs:fit/g:sm/q:90/h:600/w:593/czM6Ly9kaXNjb2dz/LWRhdGFiYXNlLWlt/YWdlcy9SLTU0NjY1/ODYtMTM5NDA5Mzcz/Ny0xMjYyLmpwZWc.jpeg",
-        ];
-        let img_buffers = futures::future::join_all(urls.iter().map(async |url| {
-            let resp = reqwest::get(*url)
-                .await
-                .unwrap()
-                .error_for_status()
-                .unwrap();
-            resp.bytes().await.unwrap().to_vec()
-        }))
-        .await;
-        let hashes = img_buffers
-            .iter()
-            .map(|b| PerceptualHash::from_image_buffer(b))
-            .map(Result::unwrap)
-            .collect::<Vec<_>>();
-        assert!(hashes[0].is_similar(&hashes[1]));
-        assert!(hashes[1].is_similar(&hashes[0]));
-        assert!(!hashes[0].is_similar(&hashes[2]));
-        assert!(!hashes[1].is_similar(&hashes[2]));
-        assert!(!hashes[2].is_similar(&hashes[0]));
-        assert!(!hashes[2].is_similar(&hashes[1]));
-    }
-
     mod compare {
         use itertools::iproduct;
 
@@ -956,5 +902,59 @@ mod tests {
             assert_eq!(written, output);
             assert_eq!(probe(&written), (image::ImageFormat::Jpeg, (100, 100)));
         }
+    }
+
+    use super::*;
+    use crate::source::tests::TEST_CACHE_DIR;
+
+    fn make_cover(size_px: (u32, u32), format: Format) -> Cover {
+        Cover {
+            url: reqwest::Url::parse("https://example.com/cover.jpg").unwrap(),
+            thumbnail_url: reqwest::Url::parse("https://example.com/thumb.jpg").unwrap(),
+            size_px: Metadata::known(size_px),
+            format: Metadata::known(format),
+            source_name: SourceName::Deezer,
+            source_http: http::SourceHttpClient::get(SourceName::Deezer, TEST_CACHE_DIR.path())
+                .unwrap(),
+            relevance: Relevance::best(),
+            rank: 1,
+        }
+    }
+
+    fn make_search_opts(size: u32) -> SearchOptions {
+        SearchOptions {
+            size,
+            size_tolerance_prct: 25,
+            cover_sources: vec![SourceName::Deezer],
+        }
+    }
+
+    #[tokio::test]
+    async fn perceptual_hash() {
+        let urls = [
+            "https://is4-ssl.mzstatic.com/image/thumb/Features6/v4/ee/bd/69/eebd6962-9b25-c177-c175-b3b3e641a29d/dj.edqjfvzd.jpg/828x0w.jpg",
+            "http://www.jesus-is-savior.com/Evils%20in%20America/Rock-n-Roll/highway_to_hell-large.jpg",
+            "https://i.discogs.com/nBZXSMXtM2aj2WNtaLm61eGeKJlqLKfjoY8EtiUjwHQ/rs:fit/g:sm/q:90/h:600/w:593/czM6Ly9kaXNjb2dz/LWRhdGFiYXNlLWlt/YWdlcy9SLTU0NjY1/ODYtMTM5NDA5Mzcz/Ny0xMjYyLmpwZWc.jpeg",
+        ];
+        let img_buffers = futures::future::join_all(urls.iter().map(async |url| {
+            let resp = reqwest::get(*url)
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            resp.bytes().await.unwrap().to_vec()
+        }))
+        .await;
+        let hashes = img_buffers
+            .iter()
+            .map(|b| PerceptualHash::from_image_buffer(b))
+            .map(Result::unwrap)
+            .collect::<Vec<_>>();
+        assert!(hashes[0].is_similar(&hashes[1]));
+        assert!(hashes[1].is_similar(&hashes[0]));
+        assert!(!hashes[0].is_similar(&hashes[2]));
+        assert!(!hashes[1].is_similar(&hashes[2]));
+        assert!(!hashes[2].is_similar(&hashes[0]));
+        assert!(!hashes[2].is_similar(&hashes[1]));
     }
 }

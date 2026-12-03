@@ -14,6 +14,13 @@ use crate::{
     source::{self, RateLimit, Source, normalize},
 };
 
+/// Default relevance for Itunes covers
+const ITUNES_RELEVANCE: source::Relevance = source::Relevance {
+    fuzzy: false,
+    only_front_covers: true,
+    unrelated_risk: false,
+};
+
 /// Itunes cover source
 pub(crate) struct Itunes;
 
@@ -29,13 +36,6 @@ struct ResponseResult {
     artist_name: String,
     artwork_url_60: String,
 }
-
-/// Default relevance for Itunes covers
-const ITUNES_RELEVANCE: source::Relevance = source::Relevance {
-    fuzzy: false,
-    only_front_covers: true,
-    unrelated_risk: false,
-};
 
 #[async_trait::async_trait]
 impl Source for Itunes {

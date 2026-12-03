@@ -62,7 +62,7 @@ pub struct SacadRecursiveArgs {
 
 /// Level of logging output
 #[derive(Debug, Copy, Clone, clap::ValueEnum)]
-#[expect(missing_docs)]
+#[expect(missing_docs, clippy::arbitrary_source_item_ordering)]
 pub enum Verbosity {
     Error,
     Warn,
