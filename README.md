@@ -28,7 +28,6 @@ SACAD also provides a second command line tool, `sacad_r`, to scan a music libra
   - CoverArtArchive (MusicBrainz)
   - Deezer
   - Discogs
-  - Last.fm
   - Itunes
 - Smart sorting algorithm to select THE best cover for a given query, using several factors: source reliability, image format, image size, image similarity with reference cover, etc.
 - Automatically crunch PNG images (can save 30% of file size without any loss of quality)

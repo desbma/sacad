@@ -4,7 +4,6 @@ mod coverartarchive;
 mod deezer;
 mod discogs;
 mod itunes;
-mod lastfm;
 
 use std::{cmp, sync::Arc, time::Duration};
 
@@ -15,10 +14,7 @@ use crate::{
     cl::SourceName,
     cover::Cover,
     http::{self, SourceHttpClient},
-    source::{
-        coverartarchive::CoverArtArchive, deezer::Deezer, discogs::Discogs, itunes::Itunes,
-        lastfm::LastFm,
-    },
+    source::{coverartarchive::CoverArtArchive, deezer::Deezer, discogs::Discogs, itunes::Itunes},
 };
 
 /// Duration after which source responses cache entries are evicted
@@ -151,7 +147,6 @@ impl From<&SourceName> for Box<dyn Source> {
             SourceName::Deezer => Box::new(Deezer),
             SourceName::Discogs => Box::new(Discogs),
             SourceName::Itunes => Box::new(Itunes),
-            SourceName::LastFm => Box::new(LastFm),
         }
     }
 }

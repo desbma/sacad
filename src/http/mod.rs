@@ -299,19 +299,6 @@ impl SourceHttpClient {
         })
         .await
     }
-
-    /// Send a GET request to URL or get it from cache, parse response as XML
-    pub(crate) async fn get_xml<R>(&self, url: Url) -> anyhow::Result<R>
-    where
-        R: serde::de::DeserializeOwned,
-    {
-        self.get_api(url, |data| {
-            let data_s = str::from_utf8(data).context("Failed to decode string")?;
-            log::trace!("{data_s}");
-            Ok(quick_xml::de::from_str(data_s)?)
-        })
-        .await
-    }
 }
 
 /// Current rate limit state

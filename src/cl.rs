@@ -186,7 +186,6 @@ pub enum SourceName {
     Deezer,
     Discogs,
     Itunes,
-    LastFm,
 }
 
 #[cfg(test)]

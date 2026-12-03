@@ -42,7 +42,6 @@ lz4_flex = { version = "0.14.2", default-features = false, features = ["std"] }
 oxipng = { version = "10.2.1", default-features = false, features = ["parallel"] }
 # kept at 0.12 until tokio, which also depends on it, moves to 0.13
 parking_lot = { version = "0.12.5", default-features = false }
-quick-xml = { version = "0.42.0", default-features = false, features = ["serialize"] }
 redb = { version = "5.0.0", default-features = false, features = ["std"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "rustls", "gzip", "system-proxy", "socks", "stream"] }
 serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }
