@@ -84,8 +84,3 @@ src/
   - Keep comments concise: prefer a short summary over restating implementation details, only mention exceptional cases when they affect behavior, and are not already conveyed by the types used, function signature, or code just below
   - Comments do not end with a dot, unless it separates sentences
   - When moving or refactoring code, never remove comment lines — preserve all comments and move them along with the code they document
-
-## Version control
-
-- This repository uses the jujutsu VCS. **Never use any `jj` command that modifies the repository**.
-- You can also use read-only git commands for inspecting repository state. **Never use any git command that modifies the repository**.
