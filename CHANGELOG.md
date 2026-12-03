@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.0.6 - 2026-12-03
+
+### <!-- 01 -->💡 Features
+
+- http: Limit retries for timed out requests ([e714fbe](https://github.com/desbma/sacad/commit/e714fbeb79ebea0b901c512b526faaab2a39c293) by desbma)
+- Remove Last.fm cover source ([2c568e5](https://github.com/desbma/sacad/commit/2c568e5c39fce939d5b833a6ac439e3662a31cdd) by desbma)
+
+### <!-- 09 -->🤖 Continuous integration
+
+- Update actions ([7c70a74](https://github.com/desbma/sacad/commit/7c70a74e4e92022bc48edd6cd39af25330ec9d85) by desbma)
+
+### <!-- 10 -->🧰 Miscellaneous tasks
+
+- Update AGENTS.md ([164908d](https://github.com/desbma/sacad/commit/164908d3996d8246b8ed31e822befbf4115bc8d9) by desbma)
+- Update dependencies ([afda86e](https://github.com/desbma/sacad/commit/afda86eaf6731e1370b131c823fe0d0270d51d6e) by desbma)
+- Update lints ([6c99298](https://github.com/desbma/sacad/commit/6c992987072b4dff62094c997ddb1d7dd64bd107) by desbma)
+
+______________________________________________________________________
+
 ## 3.0.5 - 2026-11-28
 
 ### <!-- 01 -->💡 Features
