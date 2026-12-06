@@ -10,17 +10,10 @@ use std::{
 use anyhow::Context as _;
 use lofty::{
     file::{AudioFile as _, TaggedFileExt as _},
-    picture, tag,
+    ogg, picture, tag,
 };
 
-static ARTIST_KEYS: LazyLock<Vec<tag::ItemKey>> =
-    LazyLock::new(|| vec![tag::ItemKey::AlbumArtist, tag::ItemKey::TrackArtist]);
-static ALBUM_KEYS: LazyLock<Vec<tag::ItemKey>> = LazyLock::new(|| {
-    vec![
-        tag::ItemKey::Unknown("_ALBUM".to_owned()),
-        tag::ItemKey::AlbumTitle,
-    ]
-});
+const ARTIST_KEYS: [tag::ItemKey; 2] = [tag::ItemKey::AlbumArtist, tag::ItemKey::TrackArtist];
 
 /// Default value for various artists
 pub const DEFAULT_VARIOUS_ARTISTS_VALUE: &str = "Various Artists";
@@ -40,12 +33,19 @@ pub struct Tags {
     pub has_embedded_cover: Option<bool>,
 }
 
-fn extract_tag<'a>(
-    tags: &'a tag::Tag,
-    keys: &'a [tag::ItemKey],
-) -> Option<(&'a str, &'a tag::ItemKey)> {
+fn extract_tag<'a>(tags: &'a tag::Tag, keys: &[tag::ItemKey]) -> Option<(&'a str, tag::ItemKey)> {
     keys.iter()
-        .find_map(|key| Some((tags.get_string(key)?, key)))
+        .find_map(|&key| Some((tags.get_string(key)?, key)))
+}
+
+/// Extract album title
+fn extract_album(tags: &tag::Tag) -> Option<String> {
+    if tags.tag_type() == tag::TagType::VorbisComments
+        && let Some(album) = ogg::tag::VorbisComments::from(tags.clone()).get("_ALBUM")
+    {
+        return Some(album.to_owned());
+    }
+    tags.get_string(tag::ItemKey::AlbumTitle).map(str::to_owned)
 }
 
 /// Read artist/album tags from a single audio file, and optionally if it has embedded cover
@@ -58,7 +58,7 @@ fn read_file_metadata(file_path: &Path, probe_embedded_cover: bool) -> Option<Ta
         .chain(file.tags())
         .find_map(|tags| {
             let (artist, artist_key) = extract_tag(tags, &ARTIST_KEYS)?;
-            let (album, _) = extract_tag(tags, &ALBUM_KEYS)?;
+            let album = extract_album(tags)?;
             Some((artist, artist_key, album))
         })?;
     let has_embedded_cover = probe_embedded_cover.then(|| {
@@ -68,9 +68,9 @@ fn read_file_metadata(file_path: &Path, probe_embedded_cover: bool) -> Option<Ta
             .any(|p| p.pic_type() == picture::PictureType::CoverFront)
     });
     Some(Tags {
-        artist: ((artist_key != &tag::ItemKey::AlbumArtist) || !is_various_artist(tag_artist))
+        artist: ((artist_key != tag::ItemKey::AlbumArtist) || !is_various_artist(tag_artist))
             .then(|| tag_artist.to_owned()),
-        album: tag_album.to_owned(),
+        album: tag_album,
         has_embedded_cover,
     })
 }
@@ -265,6 +265,9 @@ mod tests {
             cmd.arg("-metadata");
             cmd.arg(format!("{album_key}={album}"));
         }
+
+        // Omit the encoder comments ffmpeg adds by default
+        cmd.args(["-fflags", "+bitexact", "-metadata:s:a", "encoder="]);
 
         cmd.arg("-y");
         cmd.arg(audio_file.path());
@@ -710,6 +713,32 @@ mod tests {
     ffmpeg_test! {
         fn embed_cover_ogg() {
             assert_embed_cover_round_trip("ogg");
+        }
+    }
+
+    ffmpeg_test! {
+        fn embed_cover_opus_keeps_comments() {
+            let audio_file = generate_audio_file_with_album_key(
+                "opus",
+                Some("Artist"),
+                None,
+                "_ALBUM",
+                Some("Album"),
+                None,
+            );
+
+            let cover_file = write_test_cover_to_file();
+            embed_cover(cover_file.path(), vec![audio_file.path().to_path_buf()]).unwrap();
+
+            let file = ogg::OpusFile::read_from(
+                &mut fs::File::open(audio_file.path()).unwrap(),
+                lofty::config::ParseOptions::new(),
+            )
+            .unwrap();
+            assert_eq!(
+                file.vorbis_comments().items().collect::<Vec<_>>(),
+                [("ARTIST", "Artist"), ("_ALBUM", "Album")]
+            );
         }
     }
 
